@@ -1,0 +1,45 @@
+{
+  "name": "harmony",
+  "version": "1.0.0",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "concurrently -c green,blue,yellow,magenta \"npm run --prefix shared build\" \"docker-compose --env-file ./backend/.env up\" \"npm run --prefix frontend dev\" \"npm run --prefix backend start:dev \"",
+    "backend": "npm run --prefix backend start:dev",
+    "frontend": "npm run --prefix frontend dev",
+    "dev:db": "docker-compose --env-file ./backend/.env up",
+    "prod": "docker-compose -f docker-compose.prod.yml --env-file ./backend/.env-deploy up",
+    "install:backend": "cd backend && npm install",
+    "install:frontend": "cd frontend && npm install",
+    "install:shared": "cd shared && npm install",
+    "install:all": "npm install && npm run install:backend && npm run install:frontend && npm run install:shared",
+    "build": "npm run --prefix shared build && npm run --prefix frontend build && npm run --prefix backend build",
+    "build:docker": "docker build . -t harmony-template",
+    "lint": "concurrently -c green,blue,yellow \"npm run lint --prefix backend\" \"npm run lint --prefix frontend\" \"npm run lint --prefix shared\"",
+    "format": "concurrently -c green,blue,yellow \"npm run format --prefix backend\" \"npm run format --prefix frontend\" \"npm run format --prefix shared\"",
+    "lint-and-format": "npm run lint && npm run format",
+    "prepare": "husky install",
+    "pre-commit": "lint-staged",
+    "start": "npm --prefix backend start"
+  },
+  "dependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.3.0",
+    "@commitlint/config-conventional": "^19.2.2",
+    "@typescript-eslint/eslint-plugin": "^7.9.0",
+    "@typescript-eslint/parser": "^7.9.0",
+    "eslint": "^8.57.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-plugin-prettier": "^5.1.3",
+    "eslint-plugin-react": "^7.34.1",
+    "husky": "^9.0.11",
+    "lint-staged": "^15.2.6",
+    "prettier": "^3.2.5"
+  },
+  "lint-staged": {
+    "**/*.(js|jsx|ts|tsx)": [
+      "eslint --fix"
+    ]
+  }
+}

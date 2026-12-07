@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16.3-alpine3.19
+    container_name: harmony-db
+    ports:
+      - '5432:5432'
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=${POSTGRES_DATABASE}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - TZ=Asia/Singapore
+volumes:
+  pg-data:
