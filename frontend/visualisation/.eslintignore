@@ -1,0 +1,2 @@
+# what the repo's lint (npm run lint, and the pre-commit hook) leaves alone
+dist

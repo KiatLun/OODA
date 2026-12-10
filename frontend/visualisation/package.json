@@ -1,0 +1,46 @@
+{
+  "name": "visualisation",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OA-4's DADR ring in React and TypeScript, drawn with xyflow, reading its data from the NestJS API (contract/openapi.json).",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:mock": "vite --mode mock",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --ext ts,tsx,js,jsx --report-unused-disable-directives --max-warnings 0 --config ../../.eslintrc.cjs --fix",
+    "format": "prettier --write \"./**/*.{ts,tsx,js,jsx,json,css,md}\" --config ../../.prettierrc",
+    "mock-api": "tsx mock-api/server.ts",
+    "check:contract": "tsx tools/check-contract.ts",
+    "check:mock": "tsx tools/check-contract.ts --mock",
+    "check:data": "tsx tools/check-contract.ts --data",
+    "fixtures": "tsx mock-api/write-fixtures.ts",
+    "csv": "tsx tools/write-csv.ts",
+    "test": "tsx tools/check-contract.ts --mock"
+  },
+  "dependencies": {
+    "@xyflow/react": "^13.0.3",
+    "d3-hierarchy": "^3.1.3",
+    "d3-shape": "^3.2.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/d3-hierarchy": "^3.1.7",
+    "@types/d3-shape": "^3.2.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "neo4j-driver": "^5.28.3",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

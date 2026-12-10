@@ -1,0 +1,408 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "OA-4 visualisation API",
+    "version": "1.0.0",
+    "description": "What the NestJS API serves and the OA-4 frontend reads. Every route is a GET under /api/v1 and returns JSON. Lists are plain JSON arrays with every row: no paging and no envelope. Ids are the domain ids of the source data (\"ch-ei-hq\", \"p0022\"), never Neo4j's internal ids, and must stay the same between calls. Numbers are plain JSON numbers. Errors use NestJS's default error body. See contract/README.md."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "tags": [
+    { "name": "health", "description": "Is the API up, and can it reach Neo4j" },
+    {
+      "name": "organisation",
+      "description": "The organisation, its people, channels and traffic: what the ring and the analysis are built from"
+    },
+    { "name": "frames", "description": "Example OODA frames the page offers as starting points" }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": ["health"],
+        "operationId": "getHealth",
+        "summary": "Is the API up, and can it reach Neo4j",
+        "description": "The page calls this only when loading the data fails, to tell the analyst whether the API or the database is down. Answer 503 with the same body when Neo4j is not reachable. A @nestjs/terminus health check also works: the page reads its indicator named neo4j, database or db.",
+        "responses": {
+          "200": {
+            "description": "The API and Neo4j are up",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Health" } }
+            }
+          },
+          "503": {
+            "description": "The API is up but Neo4j is not reachable",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Health" } }
+            }
+          }
+        }
+      }
+    },
+    "/organisation": {
+      "get": {
+        "tags": ["organisation"],
+        "operationId": "getOrganisation",
+        "summary": "The organisation: its name and the names of its detail levels",
+        "responses": {
+          "200": {
+            "description": "The organisation",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Organisation" } }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/channels": {
+      "get": {
+        "tags": ["organisation"],
+        "operationId": "listChannels",
+        "summary": "Every communication channel (phone, chat, radio…)",
+        "responses": {
+          "200": {
+            "description": "All channels",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Channel" } }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/entities": {
+      "get": {
+        "tags": ["organisation"],
+        "operationId": "listEntities",
+        "summary": "Every entity of the org chart: the organisation, its services, groups, units and HQs",
+        "description": "One row per entity, the top entity included (with parentId null). The tree is given by parentId, and the order of entities under the same parent by order.",
+        "responses": {
+          "200": {
+            "description": "All entities",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Entity" } }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/people": {
+      "get": {
+        "tags": ["organisation"],
+        "operationId": "listPeople",
+        "summary": "Every person, with the unit they belong to",
+        "responses": {
+          "200": {
+            "description": "All people",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Person" } }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/comms": {
+      "get": {
+        "tags": ["organisation"],
+        "operationId": "listComms",
+        "summary": "The traffic on record: how many messages passed between two people on one channel",
+        "description": "One row per pair and channel is usual, but rows for the same pair and channel may repeat: the page adds their counts. The traffic has no direction: sourceId and targetId are the two ends, in either order.",
+        "responses": {
+          "200": {
+            "description": "All traffic rows",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CommsLink" } }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/frames": {
+      "get": {
+        "tags": ["frames"],
+        "operationId": "listFrames",
+        "summary": "Example OODA frames, offered as starting points",
+        "description": "May be an empty array. The frame an analyst is building is kept in their browser, not sent to the API.",
+        "responses": {
+          "200": {
+            "description": "All example frames",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Frame" } }
+              }
+            }
+          },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Error": {
+        "description": "Any error, in NestJS's default error body (HttpException)",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Health": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "type": "string", "enum": ["ok", "error"] },
+          "database": {
+            "type": "string",
+            "enum": ["up", "down"],
+            "description": "Whether a trivial query against Neo4j answered"
+          },
+          "version": {
+            "type": "string",
+            "description": "The API's version, for the record",
+            "nullable": true
+          }
+        },
+        "example": { "status": "ok", "database": "up", "version": "1.0.0" }
+      },
+      "Organisation": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "description": "Shown in the header" },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Where the data comes from, in a sentence"
+          },
+          "isSample": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "true when the people and traffic are fictional: the header then says \"sample, fictional people and traffic\""
+          },
+          "levels": {
+            "type": "array",
+            "nullable": true,
+            "description": "Names of the detail levels of the org chart, counted from the level below the top-level groups (or below the top) down. Optional: without them the page names each level after its most common entity type.",
+            "items": { "$ref": "#/components/schemas/Level" }
+          },
+          "groupTypes": {
+            "type": "array",
+            "nullable": true,
+            "description": "Optional: the entity types (as in /entities type) of the top-level groups that the page's filter switches on and off. The top entity's children of these types become the groups, when there are at least two; case is ignored. Without it: service and group. With several top entities, they are the groups whatever their type.",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "defaultTrace": {
+            "allOf": [{ "$ref": "#/components/schemas/TracePair" }],
+            "nullable": true,
+            "description": "Optional: the two people whose route the Trace tab opens with. Without it the page picks a pair."
+          }
+        },
+        "example": {
+          "name": "Archipelago Health Service",
+          "note": "A fictional public health service: the organisation, people, channels and traffic are all invented.",
+          "isSample": true,
+          "levels": [
+            {
+              "name": "Regions",
+              "hint": "hospital and community health regions, ambulance operations, and the support services"
+            }
+          ],
+          "groupTypes": ["service"],
+          "defaultTrace": { "fromId": "p0243", "toId": "p0792" }
+        }
+      },
+      "Level": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "example": "Regions" },
+          "hint": {
+            "type": "string",
+            "nullable": true,
+            "description": "What the level folds the org chart into, shown on hover"
+          }
+        }
+      },
+      "TracePair": {
+        "type": "object",
+        "required": ["fromId", "toId"],
+        "properties": {
+          "fromId": { "type": "string", "minLength": 1, "description": "A person id" },
+          "toId": { "type": "string", "minLength": 1, "description": "A person id" }
+        }
+      },
+      "Channel": {
+        "type": "object",
+        "required": ["id", "name", "order"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "description": {
+            "type": "string",
+            "nullable": true,
+            "description": "A few words, shown with the name (\"voice calls\")"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Position in the legend. Each channel's colour follows its position, so keep it stable."
+          }
+        },
+        "example": { "id": "phone", "name": "Phone", "description": "voice calls", "order": 0 }
+      },
+      "Entity": {
+        "type": "object",
+        "required": ["id", "name", "type", "parentId", "order", "channelIds"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "shortName": {
+            "type": "string",
+            "nullable": true,
+            "description": "Used where the full name does not fit"
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Free text: service, hospital, health district, ward, hq… An entity of type \"hq\" holds its group's own staff. Entities of type \"service\" just below the top entity become the services that can be switched on and off."
+          },
+          "parentId": {
+            "type": "string",
+            "nullable": true,
+            "description": "The entity it belongs to; null for the top entity only"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Position among the entities with the same parent, from 0. It sets the order of the org chart round the ring."
+          },
+          "channelIds": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The channels this unit or HQ is set up for (an empty array when none). On a group, they become the group's own HQ's. Nothing is inherited."
+          }
+        },
+        "example": {
+          "id": "ch-ei-hq",
+          "name": "East Isles District Health Office",
+          "shortName": "East Isles Office",
+          "type": "hq",
+          "parentId": "ch-ei",
+          "order": 0,
+          "channelIds": ["phone", "chat", "radio", "data"]
+        }
+      },
+      "Person": {
+        "type": "object",
+        "required": ["id", "name", "unitId"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "name": { "type": "string", "minLength": 1 },
+          "role": { "type": "string", "nullable": true },
+          "unitId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The entity they belong to: a unit or an HQ. A person placed on a group counts as staff of that group's HQ."
+          }
+        },
+        "example": {
+          "id": "p0022",
+          "name": "Lau Boon Kiat",
+          "role": "Taskforce Lead",
+          "unitId": "noc-tf"
+        }
+      },
+      "CommsLink": {
+        "type": "object",
+        "required": ["sourceId", "targetId", "channelId", "count"],
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A person id, or an entity id for traffic on record only for a whole unit"
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A person id, or an entity id for traffic on record only for a whole unit"
+          },
+          "channelId": { "type": "string", "minLength": 1 },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Messages on record, as a plain JSON number"
+          }
+        },
+        "example": { "sourceId": "p0001", "targetId": "p0002", "channelId": "phone", "count": 37 }
+      },
+      "Frame": {
+        "type": "object",
+        "required": ["id", "title", "stages"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "title": { "type": "string", "minLength": 1 },
+          "shortTitle": {
+            "type": "string",
+            "nullable": true,
+            "description": "For the example's button"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "What the frame is about, in a sentence or two"
+          },
+          "stages": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Exactly four lists of person or entity ids, in loop order: Observe (Detect), Orient (Assess), Decide, Act (Respond). Each id appears in one stage at most.",
+            "items": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          },
+          "loop": {
+            "type": "boolean",
+            "nullable": true,
+            "description": "Whether the board draws Act back to Observe. Default false."
+          }
+        },
+        "example": {
+          "id": "east-coast",
+          "title": "Outbreak in the east coast islands (joint)",
+          "shortTitle": "East coast (joint)",
+          "note": "Four detectors, two regional offices to assess it, the Taskforce lead to decide and four responders.",
+          "stages": [
+            ["ch-out-up", "am-w-cap-sea", "ch-ei-isl-palm", "am-e-hbr-rmu"],
+            ["ch-ei-hq", "am-e-hq"],
+            ["p0022"],
+            ["ch-eboat-2", "ch-rrt-e", "am-e-hbr-air", "hs-ec-egh-med-iso"]
+          ],
+          "loop": false
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["statusCode", "message"],
+        "properties": {
+          "statusCode": { "type": "integer" },
+          "message": {
+            "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }]
+          },
+          "error": { "type": "string" }
+        },
+        "example": {
+          "statusCode": 503,
+          "message": "Neo4j is not reachable",
+          "error": "Service Unavailable"
+        }
+      }
+    }
+  }
+}

@@ -1,15 +1,30 @@
 services:
-  db:
-    image: postgres:16.3-alpine3.19
-    container_name: harmony-db
+  # The visualisation and the API it reads: the page (frontend) and the backend. Their settings are in .env, next to
+  # this file (copy .env.example); every one has a default. Start them with:
+  #
+  #   docker compose up -d --build      then open http://localhost:8081
+  frontend:
+    build: ./frontend/visualisation
     ports:
-      - '5432:5432'
-    volumes:
-      - pg-data:/var/lib/postgresql/data
+      - '${FRONTEND_PORT:-8081}:80'
     environment:
-      - POSTGRES_DB=${POSTGRES_DATABASE}
-      - POSTGRES_USER=${POSTGRES_USER}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
-      - TZ=Asia/Singapore
-volumes:
-  pg-data:
+      # nginx passes /api/... on to the backend, GET only
+      BACKEND_URL: http://backend:8080
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # Until the NestJS API in backend/ serves the seven routes in frontend/visualisation/contract/openapi.json, a stand-in
+  # takes its place, built from the root Dockerfile: the visualisation's mock API, answering from the bundled sample (a
+  # fictional organisation). BACKEND_CONTEXT and BACKEND_DOCKERFILE in .env put the real backend in its place; it must
+  # listen on 8080, and its database joins this file as a service of its own.
+  backend:
+    build:
+      context: ${BACKEND_CONTEXT:-.}
+      dockerfile: ${BACKEND_DOCKERFILE:-Dockerfile}
+    ports:
+      # for development: the API on this machine only, for the contract checker
+      - '127.0.0.1:${BACKEND_PORT:-3001}:8080'
+    environment:
+      PORT: '8080'
+    restart: unless-stopped

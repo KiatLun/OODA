@@ -1,0 +1,25 @@
+#!/bin/sh
+# Sourced by the nginx image's entrypoint before it fills in nginx.conf.template: checks BACKEND_URL, and finds the DNS
+# server nginx asks for the backend's address (the container's own, from /etc/resolv.conf).
+#
+# BACKEND_URL  where the NestJS API listens, as this container sees it: scheme, host and port, with no path
+#              ("http://backend:8080" in the same Docker network; "http://host.docker.internal:8080" for an API running
+#              on the host). nginx passes each /api/... request on to it unchanged.
+
+oa_given="${BACKEND_URL:-http://backend:8080}"
+BACKEND_URL="${oa_given%/}"
+case "$BACKEND_URL" in
+  http://?*|https://?*) ;;
+  *) echo "BACKEND_URL must start with http:// or https:// and name a host (it is \"$oa_given\")" >&2; exit 1 ;;
+esac
+case "${BACKEND_URL#*://}" in
+  */*) echo "BACKEND_URL must have no path (it is \"$oa_given\"): the page's requests already start with /api/v1" >&2; exit 1 ;;
+esac
+export BACKEND_URL
+
+OA_RESOLVER=
+[ -r /etc/resolv.conf ] && OA_RESOLVER=$(awk 'BEGIN { ORS = " " } $1 == "nameserver" { print ($2 ~ /:/ ? "[" $2 "]" : $2) }' /etc/resolv.conf)
+OA_RESOLVER="${OA_RESOLVER% }"
+[ -n "$OA_RESOLVER" ] || OA_RESOLVER=127.0.0.11
+export OA_RESOLVER
+echo "18-oa-backend.envsh: /api goes to $BACKEND_URL (names looked up with $OA_RESOLVER)"

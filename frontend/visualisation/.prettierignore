@@ -1,0 +1,5 @@
+# generated or bundled data, kept exactly as npm run fixtures (and the sample's source) write it
+dist
+package-lock.json
+sample-data.json
+contract/fixtures

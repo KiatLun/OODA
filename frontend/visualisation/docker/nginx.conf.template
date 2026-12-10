@@ -1,0 +1,49 @@
+# The page, with the API behind it on the same origin, so the browser needs no CORS. The official nginx image fills in
+# the ${...} from the environment when the container starts: BACKEND_URL and OA_RESOLVER come from 18-oa-backend.envsh.
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+    root /usr/share/nginx/html;
+
+    # the API's answers are JSON: 360 kB for the sample, about 37 kB gzipped
+    gzip on;
+    gzip_proxied any;
+    gzip_min_length 1024;
+    gzip_types application/json application/javascript text/css image/svg+xml text/plain;
+
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+
+    # The NestJS API. Its address is looked up when a request comes, not when nginx starts, so the page comes up even
+    # while the backend is down (the page then says the backend is not reachable) and follows the backend when it
+    # restarts. Each /api/... request goes on unchanged, with the analyst's cookies and Authorization header.
+    # Only GET (and HEAD) get through: the visualisation only reads, so nothing that comes in here can write.
+    location /api/ {
+        limit_except GET { deny all; }
+        resolver ${OA_RESOLVER} valid=30s ipv6=off;
+        set $backend "${BACKEND_URL}";
+        proxy_pass $backend;
+        proxy_http_version 1.1;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 60s;
+    }
+
+    # the built page: file names with a hash in them never change, so they are kept for good
+    location /assets/ {
+        expires max;
+        try_files $uri =404;
+    }
+
+    # the settings (written when the container starts) and the page itself: asked for again on every visit
+    location = /config.js {
+        expires -1;
+    }
+    location / {
+        expires -1;
+        try_files $uri $uri/ =404;
+    }
+}

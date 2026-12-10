@@ -1,0 +1,5 @@
+# the container runs these with sh, which cannot read Windows line ends
+*.sh text eol=lf
+*.envsh text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
