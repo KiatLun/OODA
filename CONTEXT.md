@@ -4,8 +4,11 @@ A backend that keeps a graph of military units, how they are organised, and what
 
 ## Language
 
+**Entity**:
+Anything in the graph that can have Capabilities. Every Unit is an Entity.
+
 **Unit**:
-A military organisation at any echelon, for example a battalion, a brigade or an HQ.
+A military organisation at any echelon, for example a battalion, a brigade or an HQ. A kind of Entity.
 _Avoid_: formation, org
 
 **Subordination** (`SUBORDINATE_TO`):
@@ -13,13 +16,10 @@ The command relationship from a lower Unit to the Unit directly above it, for ex
 _Avoid_: parent/child, reports to
 
 **Capability**:
-Something a Unit or other Entity can do or has, for example a comms system.
+Something an Entity can do or has, for example a comms system. Each Capability exists once and is shared by every Entity that has it.
 
 **Has capability** (`HAS_CAPABILITY`):
 The relationship from an Entity to a Capability it has.
-
-**Entity**:
-_Open question_: whether this is just another word for Unit, or a wider category that also covers things that are not Units.
 
 **Data-entry client**:
 The frontend that creates and edits the graph, both by hand and by importing CSV files.
@@ -27,13 +27,16 @@ The frontend that creates and edits the graph, both by hand and by importing CSV
 **Visualisation client**:
 The frontend that only reads the graph to display it. A separate developer owns it.
 
+**Organisational structure**:
+The Subordination relationships between Units. For now, this is the only kind of relationship between Entities. Relationships that come from operations may be added much later.
+
 **CSV import**:
-Loading a pair of CSV files, one for Entities and one for relationships, into the graph in one operation.
+Loading a pair of CSV files, one for Entities and one for relationships, into the graph in one operation. Rows that match existing Entities update them, and new rows add them.
 
 ## Relationships
 
 - A **Unit** is **SUBORDINATE_TO** another **Unit** (the echelon above it)
-- An **Entity** **HAS_CAPABILITY** one or more **Capabilities**
+- An **Entity** **HAS_CAPABILITY** zero or more **Capabilities**; a **Capability** is shared by many **Entities**
 
 ## Example dialogue
 
@@ -42,4 +45,4 @@ Loading a pair of CSV files, one for Entities and one for relationships, into th
 
 ## Flagged ambiguities
 
-- "Entity" vs "Unit": still to be settled.
+- "Entity" vs "Unit": resolved. Unit is one kind of Entity. Whether other kinds exist is still open.
