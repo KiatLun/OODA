@@ -9,5 +9,5 @@ The data-entry client uploads CSV files to NestJS. NestJS parses and validates t
 ## Consequences
 
 - Bad rows can be rejected before anything is written, and a failed import leaves the graph unchanged.
-- Relationship types can't be Cypher parameters, so the importer only accepts types from an allowlist.
+- Relationship types come from the uploaded file. Neo4j 5.26+ can set them dynamically with `$(row.relationshipType)`, but the importer still only accepts types from an allowlist, so a typo can't create a new relationship type in the graph.
 - Version-controlled `LOAD CSV` scripts may still be used to seed a local database by hand.

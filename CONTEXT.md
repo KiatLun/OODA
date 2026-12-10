@@ -13,7 +13,10 @@ The command relationship from an Entity to the Entity directly above it, for exa
 _Avoid_: parent/child, reports to
 
 **Capability**:
-Something an Entity can do or has, for example Radio or Inventory Management. Identified by a Capability ID such as `CAP-001`, and has a name and a category (for example Transmission or Logistics). Each Capability exists once and is shared by every Entity that has it.
+Something an Entity can do or has, for example Radio or Inventory Management. Identified by a Capability ID such as `CAP-001`, and has a name. Belongs to one Capability Category. Each Capability exists once and is shared by every Entity that has it.
+
+**Capability Category**:
+A grouping of Capabilities, for example Transmission, Communication Service or Logistics. Each category exists once and is shared by its Capabilities.
 
 **Has capability** (`HAS_CAPABILITY`):
 The relationship from an Entity to a Capability it has.
@@ -28,9 +31,11 @@ The frontend that only reads the graph to display it. A separate developer owns 
 The Subordination relationships between Entities. For now, this is the only kind of relationship between Entities. Relationships that come from operations may be added much later.
 
 **CSV import**:
-Loading CSV files of Entities, Capabilities, relationships between Entities, and Entity-Capability links into the graph. An import only adds and updates: rows that match by ID update what exists, new rows are added, and nothing missing from the files is deleted. The one exception is a new superior, which replaces the Entity's old Subordination.
+Loading CSV files of Entities, Capabilities, relationships between Entities, and Entity-Capability links into the graph. An import only adds and updates: rows that match by ID update what exists, new rows are added, and nothing missing from the files is deleted. The one exception is a new superior, which replaces the Entity's old Subordination (moving the Entity). Small, one-off changes, including every delete, go through normal create, read, update and delete operations instead.
 
 ## Relationships
+
+- A **Capability** belongs to exactly one **Capability Category**
 
 - An **Entity** is **SUBORDINATE_TO** at most one other **Entity** (the echelon above it)
 - An **Entity** **HAS_CAPABILITY** zero or more **Capabilities**; a **Capability** is shared by many **Entities**
