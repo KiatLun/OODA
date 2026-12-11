@@ -19,7 +19,24 @@ export const CAPABILITIES_CSV = {
   columns: ['capabilityId', 'name', 'category'],
 } as const satisfies CsvFile
 
-/** In the order they are imported. */
-export const CSV_FILES: readonly CsvFile[] = [ENTITIES_CSV, CAPABILITIES_CSV]
+export const RELATIONSHIPS_CSV = {
+  field: 'relationships',
+  fileName: 'relationships.csv',
+  columns: ['sourceEntityId', 'relationshipType', 'targetEntityId'],
+} as const satisfies CsvFile
+
+export const ENTITY_CAPABILITIES_CSV = {
+  field: 'entityCapabilities',
+  fileName: 'entity_capabilities.csv',
+  columns: ['entityId', 'capabilityId'],
+} as const satisfies CsvFile
+
+/** In the order they are imported, so references can point at rows imported earlier. */
+export const CSV_FILES: readonly CsvFile[] = [
+  ENTITIES_CSV,
+  CAPABILITIES_CSV,
+  RELATIONSHIPS_CSV,
+  ENTITY_CAPABILITIES_CSV,
+]
 
 export type ColumnOf<F extends CsvFile> = F['columns'][number]

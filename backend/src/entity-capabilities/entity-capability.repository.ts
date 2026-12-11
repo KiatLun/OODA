@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common'
 import { NeogmaService } from '@neogma/nest'
+import type { Runnable } from 'neogma'
 import { compareSequentialIds, retryOnWriteConflict } from '../database/next-id'
+import { runUpsertBatches, UpsertCounts } from '../database/upsert-batches'
 import { Capability, CapabilityCategory } from '../capabilities/capability'
 import {
   BELONGS_TO_CATEGORY,
@@ -72,6 +74,23 @@ const ENTITY_CATEGORIES = `
   RETURN names
 `
 
+/** Links each Entity to its Capability; both must exist (checked beforehand). */
+const ADD_CAPABILITIES = `
+  UNWIND $rows AS row
+  MATCH (e:${ENTITY_LABEL} {entityId: row.entityId})
+  MATCH (c:${CAPABILITY_LABEL} {capabilityId: row.capabilityId})
+  OPTIONAL MATCH (e)-[existing:${HAS_CAPABILITY}]->(c)
+  WITH e, c, existing IS NULL AS isNew
+  MERGE (e)-[:${HAS_CAPABILITY}]->(c)
+  RETURN sum(CASE WHEN isNew THEN 1 ELSE 0 END) AS created, 0 AS updated
+`
+
+/** One Entity having one Capability. */
+export interface CapabilityLink {
+  entityId: string
+  capabilityId: string
+}
+
 export type LinkOutcome = 'ok' | 'entity-not-found' | 'capability-not-found'
 
 export interface AddOutcome {
@@ -103,6 +122,15 @@ export class EntityCapabilityRepository {
       const record = result.records[0]
       return { outcome: record.get('outcome'), capabilities: sortById(record.get('capabilities')) }
     })
+  }
+
+  /**
+   * Adds many links inside the caller's transaction. Links already there are
+   * left alone. Each pair may appear only once in `links`.
+   */
+  addMany(links: CapabilityLink[], tx: Runnable): Promise<UpsertCounts> {
+    const { queryRunner } = this.neogmaService.neogma
+    return runUpsertBatches(queryRunner.run.bind(queryRunner), ADD_CAPABILITIES, links, tx)
   }
 
   async remove(entityId: string, capabilityId: string): Promise<LinkOutcome> {

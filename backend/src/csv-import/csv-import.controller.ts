@@ -23,9 +23,12 @@ export class CsvImportController {
   @Post()
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Import Entities and Capabilities from CSV files',
+    summary: 'Import Entities, Capabilities, superiors and Entity Capabilities from CSV files',
     description:
-      'Adds new rows and updates existing ones by ID; never deletes. ' +
+      'Upload any of the four files together; they are imported in a fixed order in one transaction, ' +
+      'so rows can refer to IDs added by the same upload. ' +
+      'Adds new rows and updates existing ones by ID. The only thing ever removed is a superior ' +
+      'replaced by a new one. ' +
       'If any row is invalid, nothing is written and every error is listed with its line number.',
   })
   @ApiConsumes('multipart/form-data')

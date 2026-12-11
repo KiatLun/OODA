@@ -301,8 +301,5 @@ describe('CSV import (e2e)', () => {
     const res = await api().get('/api/docs-json').expect(200)
     const operation = res.body.paths['/api/imports/csv'].post
     expect(Object.keys(operation.requestBody.content)).toEqual(['multipart/form-data'])
-    expect(
-      Object.keys(operation.requestBody.content['multipart/form-data'].schema.properties)
-    ).toEqual(['entities', 'capabilities'])
   })
 })

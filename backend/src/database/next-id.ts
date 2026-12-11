@@ -37,7 +37,7 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/
  * The label, property and prefix are pasted into Cypher, so they must be
  * code constants, never user input. This guard makes misuse fail loudly.
  */
-function assertIdentifiers(...values: string[]): void {
+export function assertIdentifiers(...values: string[]): void {
   for (const value of values) {
     if (!IDENTIFIER.test(value)) throw new Error(`Unsafe Cypher identifier: ${value}`)
   }
