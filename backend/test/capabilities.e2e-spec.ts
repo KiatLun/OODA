@@ -146,6 +146,24 @@ describe('Capabilities (e2e)', () => {
       ).toBe(1)
     })
 
+    it('deletes the old category when its last Capability moves out', async () => {
+      await create('Radio', 'Transmission')
+      await create('Voice Call', 'Communication Service')
+      await api().patch('/api/capabilities/CAP-001').send({ category: 'Space' }).expect(200)
+      await api()
+        .get('/api/capability-categories')
+        .expect([{ name: 'Communication Service' }, { name: 'Space' }])
+    })
+
+    it('keeps the old category while other Capabilities still belong to it', async () => {
+      await create('Radio', 'Transmission')
+      await create('Satellite', 'Transmission')
+      await api().patch('/api/capabilities/CAP-001').send({ category: 'Space' }).expect(200)
+      await api()
+        .get('/api/capability-categories')
+        .expect([{ name: 'Space' }, { name: 'Transmission' }])
+    })
+
     it('can rename and move at once', async () => {
       await create('Radio', 'Transmission')
       await api()
@@ -195,7 +213,7 @@ describe('Capabilities (e2e)', () => {
   })
 
   describe('DELETE /api/capabilities/:capabilityId', () => {
-    it('deletes the Capability and its relationships, keeping Entities and the category', async () => {
+    it('deletes the Capability and its relationships, keeping Entities', async () => {
       await create('Radio', 'Transmission')
       await runCypher(
         app,
@@ -205,7 +223,18 @@ describe('Capabilities (e2e)', () => {
       await api().delete('/api/capabilities/CAP-001').expect(204)
       await api().get('/api/capabilities/CAP-001').expect(404)
       expect(await count('MATCH ()-[r]->() RETURN count(r) AS n')).toBe(0)
-      expect(await count('MATCH (n:Entity|CapabilityCategory) RETURN count(n) AS n')).toBe(2)
+      expect(await count('MATCH (n:Entity) RETURN count(n) AS n')).toBe(1)
+    })
+
+    it('deletes the category once its last Capability is deleted', async () => {
+      await create('Radio', 'Transmission')
+      await create('Satellite', 'Transmission')
+      await api().delete('/api/capabilities/CAP-001').expect(204)
+      await api()
+        .get('/api/capability-categories')
+        .expect([{ name: 'Transmission' }])
+      await api().delete('/api/capabilities/CAP-002').expect(204)
+      await api().get('/api/capability-categories').expect([])
     })
 
     it('returns 404 for an unknown ID', async () => {

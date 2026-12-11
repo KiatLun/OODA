@@ -60,6 +60,13 @@ const MOVE_TO_CATEGORY = `
   CREATE (c)-[:${BELONGS_TO_CATEGORY}]->(cat)
 `
 
+/** A category exists only while at least one Capability belongs to it. */
+const DELETE_EMPTY_CATEGORIES = `
+  MATCH (cat:${CAPABILITY_CATEGORY_LABEL})
+  WHERE NOT (cat)<-[:${BELONGS_TO_CATEGORY}]-()
+  DELETE cat
+`
+
 export interface NewCapability {
   name: string
   category: string
@@ -70,7 +77,8 @@ export type CapabilityChanges = Partial<NewCapability>
 /**
  * Reads and writes Capabilities and Capability Categories. The only place
  * that knows how they are stored. A category is only ever a node linked by
- * BELONGS_TO_CATEGORY, never a property on the Capability. Plain node
+ * BELONGS_TO_CATEGORY, never a property on the Capability, and is deleted
+ * once no Capability belongs to it. Plain node
  * changes use the Neogma models; anything spanning the category link uses Cypher.
  */
 @Injectable()
@@ -127,16 +135,27 @@ export class CapabilityRepository {
             { capabilityId, ...categoryParams(changes.category) },
             tx
           )
+          await this.neogma.queryRunner.run(DELETE_EMPTY_CATEGORIES, {}, tx)
         }
         return this.findById(capabilityId, tx)
       })
     )
   }
 
-  /** Deletes the Capability and all its relationships. Returns false if it didn't exist. */
+  /**
+   * Deletes the Capability and all its relationships, and its category if no
+   * other Capability belongs to it. Returns false if it didn't exist.
+   */
   async delete(capabilityId: string): Promise<boolean> {
-    const deleted = await this.capabilityModel.delete({ where: { capabilityId }, detach: true })
-    return deleted > 0
+    return this.neogma.getTransaction(null, async (tx) => {
+      const deleted = await this.capabilityModel.delete({
+        where: { capabilityId },
+        detach: true,
+        session: tx,
+      })
+      if (deleted > 0) await this.neogma.queryRunner.run(DELETE_EMPTY_CATEGORIES, {}, tx)
+      return deleted > 0
+    })
   }
 
   async findAllCategories(): Promise<CapabilityCategory[]> {
