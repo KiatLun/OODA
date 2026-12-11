@@ -35,7 +35,7 @@ Loading CSV files of Entities, Capabilities, relationships between Entities, and
 
 ## Relationships
 
-- A **Capability** belongs to exactly one **Capability Category**
+- A **Capability** **BELONGS_TO_CATEGORY** exactly one **Capability Category**
 
 - An **Entity** is **SUBORDINATE_TO** at most one other **Entity** (the echelon above it)
 - An **Entity** **HAS_CAPABILITY** zero or more **Capabilities**; a **Capability** is shared by many **Entities**
