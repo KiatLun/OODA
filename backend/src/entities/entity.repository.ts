@@ -16,7 +16,7 @@ const CREATE_ENTITY = createWithNextIdCypher(ENTITY_LABEL, 'entityId', ENTITY_ID
 @Injectable()
 export class EntityRepository {
   constructor(
-    @Inject(getModelToken(EntityNode)) private readonly entities: EntityModel,
+    @Inject(getModelToken(EntityNode)) private readonly entityModel: EntityModel,
     private readonly neogmaService: NeogmaService
   ) {}
 
@@ -30,24 +30,24 @@ export class EntityRepository {
   }
 
   async findById(entityId: string): Promise<Entity | null> {
-    const found = await this.entities.findOne({ where: { entityId }, plain: true })
+    const found = await this.entityModel.findOne({ where: { entityId }, plain: true })
     return found ? toEntity(found) : null
   }
 
   async findAll(): Promise<Entity[]> {
-    const found = await this.entities.findMany({ plain: true })
+    const found = await this.entityModel.findMany({ plain: true })
     return found.map(toEntity).sort((a, b) => compareSequentialIds(a.entityId, b.entityId))
   }
 
   /** Returns the renamed Entity, or null if it doesn't exist. */
   async rename(entityId: string, name: string): Promise<Entity | null> {
-    const [updated] = await this.entities.update({ name }, { where: { entityId }, return: true })
+    const [updated] = await this.entityModel.update({ name }, { where: { entityId }, return: true })
     return updated.length ? toEntity(updated[0]) : null
   }
 
   /** Deletes the Entity and all its relationships. Returns false if it didn't exist. */
   async delete(entityId: string): Promise<boolean> {
-    const deleted = await this.entities.delete({ where: { entityId }, detach: true })
+    const deleted = await this.entityModel.delete({ where: { entityId }, detach: true })
     return deleted > 0
   }
 }
