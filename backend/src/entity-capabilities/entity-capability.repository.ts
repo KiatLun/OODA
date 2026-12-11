@@ -10,8 +10,15 @@ import {
 } from '../capabilities/capability.nodes'
 import { ENTITY_LABEL } from '../entities/entity.node'
 
+/** Collects the Entity's Capabilities, each with its category name, as a list of maps. */
+const COLLECT_CAPABILITIES = `
+  OPTIONAL MATCH (e)-[:${HAS_CAPABILITY}]->(owned:${CAPABILITY_LABEL})
+  OPTIONAL MATCH (owned)-[:${BELONGS_TO_CATEGORY}]->(cat:${CAPABILITY_CATEGORY_LABEL})
+  WITH e, collect(owned {.capabilityId, .name, category: cat.name}) AS capabilities
+`
+
 /** Finds both nodes and names what is missing, if anything. */
-const FIND_BOTH = `
+const MATCH_ENTITY_AND_CAPABILITY = `
   OPTIONAL MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
   OPTIONAL MATCH (c:${CAPABILITY_LABEL} {capabilityId: $capabilityId})
   WITH e, c,
@@ -24,27 +31,23 @@ const FIND_BOTH = `
 
 /** MERGE makes adding a Capability the Entity already has a no-op. */
 const ADD_CAPABILITY = `
-  ${FIND_BOTH}
-  CALL {
-    WITH e, c, outcome
-    WITH e, c, outcome WHERE outcome = 'ok'
+  ${MATCH_ENTITY_AND_CAPABILITY}
+  CALL (e, c, outcome) {
+    WITH e, c WHERE outcome = 'ok'
     MERGE (e)-[:${HAS_CAPABILITY}]->(c)
   }
-  CALL {
-    WITH e
-    OPTIONAL MATCH (e)-[:${HAS_CAPABILITY}]->(owned:${CAPABILITY_LABEL})
-    OPTIONAL MATCH (owned)-[:${BELONGS_TO_CATEGORY}]->(cat:${CAPABILITY_CATEGORY_LABEL})
-    RETURN collect(owned {.capabilityId, .name, category: cat.name}) AS capabilities
+  CALL (e) {
+    ${COLLECT_CAPABILITIES}
+    RETURN capabilities
   }
   RETURN outcome, capabilities
 `
 
 /** Deletes only the link; the shared Capability node stays. */
 const REMOVE_CAPABILITY = `
-  ${FIND_BOTH}
-  CALL {
-    WITH e, c, outcome
-    WITH e, c, outcome WHERE outcome = 'ok'
+  ${MATCH_ENTITY_AND_CAPABILITY}
+  CALL (e, c, outcome) {
+    WITH e, c WHERE outcome = 'ok'
     OPTIONAL MATCH (e)-[link:${HAS_CAPABILITY}]->(c)
     DELETE link
   }
@@ -53,9 +56,7 @@ const REMOVE_CAPABILITY = `
 
 const ENTITY_CAPABILITIES = `
   MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
-  OPTIONAL MATCH (e)-[:${HAS_CAPABILITY}]->(c:${CAPABILITY_LABEL})
-  OPTIONAL MATCH (c)-[:${BELONGS_TO_CATEGORY}]->(cat:${CAPABILITY_CATEGORY_LABEL})
-  WITH e, collect(c {.capabilityId, .name, category: cat.name}) AS capabilities
+  ${COLLECT_CAPABILITIES}
   RETURN capabilities
 `
 
@@ -83,7 +84,11 @@ function sortById(capabilities: Capability[]): Capability[] {
   return capabilities.sort((a, b) => compareSequentialIds(a.capabilityId, b.capabilityId))
 }
 
-/** Reads and writes HAS_CAPABILITY: which shared Capabilities an Entity has. */
+/**
+ * Reads and writes HAS_CAPABILITY: which shared Capabilities an Entity has.
+ * Uses Cypher rather than Neogma relations so that each write checks both
+ * nodes exist and reports which one is missing in a single statement.
+ */
 @Injectable()
 export class EntityCapabilityRepository {
   constructor(private readonly neogmaService: NeogmaService) {}
@@ -119,6 +124,6 @@ export class EntityCapabilityRepository {
     const result = await this.run(ENTITY_CATEGORIES, { entityId })
     if (!result.records.length) return null
     const names: string[] = result.records[0].get('names')
-    return names.sort((a, b) => a.localeCompare(b)).map((name) => ({ name }))
+    return names.sort().map((name) => ({ name }))
   }
 }

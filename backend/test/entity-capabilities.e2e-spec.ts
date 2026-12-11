@@ -124,6 +124,31 @@ describe('Entity capabilities (e2e)', () => {
       expect(capability.body.message).toMatch(/Capability CAP-404/)
       expect(await count('MATCH ()-[r:HAS_CAPABILITY]->() RETURN count(r) AS n')).toBe(4)
     })
+
+    it('names the Entity when both are unknown', async () => {
+      const res = await api().put('/api/entities/ENT-404/capabilities/CAP-404').expect(404)
+      expect(res.body.message).toMatch(/Entity ENT-404/)
+    })
+
+    it('never fails with 500 when racing a delete of the Entity or the Capability', async () => {
+      for (let round = 0; round < 5; round++) {
+        await clearGraph(app)
+        await runCypher(app, SAMPLE)
+        const [addToEntity, deleteEntity, addCapability, deleteCapability] = await Promise.all([
+          api().put('/api/entities/ENT-001/capabilities/CAP-002'),
+          api().delete('/api/entities/ENT-001'),
+          api().put('/api/entities/ENT-007/capabilities/CAP-004'),
+          api().delete('/api/capabilities/CAP-004'),
+        ])
+        expect([200, 404]).toContain(addToEntity.status)
+        expect(deleteEntity.status).toBe(204)
+        expect([200, 404]).toContain(addCapability.status)
+        expect(deleteCapability.status).toBe(204)
+        expect(
+          await count("MATCH (:Entity {entityId: 'ENT-001'})-[r]-() RETURN count(r) AS n")
+        ).toBe(0)
+      }
+    })
   })
 
   describe('DELETE /api/entities/:entityId/capabilities/:capabilityId', () => {
@@ -140,9 +165,14 @@ describe('Entity capabilities (e2e)', () => {
       await api().delete('/api/entities/ENT-001/capabilities/CAP-001').expect(204)
     })
 
-    it('returns 404 for an unknown Entity or Capability', async () => {
-      await api().delete('/api/entities/ENT-404/capabilities/CAP-001').expect(404)
-      await api().delete('/api/entities/ENT-009/capabilities/CAP-404').expect(404)
+    it('returns 404 for an unknown Entity or Capability, changing nothing', async () => {
+      const entity = await api().delete('/api/entities/ENT-404/capabilities/CAP-001').expect(404)
+      expect(entity.body.message).toMatch(/Entity ENT-404/)
+      const capability = await api()
+        .delete('/api/entities/ENT-009/capabilities/CAP-404')
+        .expect(404)
+      expect(capability.body.message).toMatch(/Capability CAP-404/)
+      expect(await count('MATCH ()-[r:HAS_CAPABILITY]->() RETURN count(r) AS n')).toBe(4)
     })
   })
 
