@@ -4,6 +4,8 @@ export const CAPABILITY_LABEL = 'Capability'
 export const CAPABILITY_CATEGORY_LABEL = 'CapabilityCategory'
 export const CAPABILITY_ID_PREFIX = 'CAP'
 export const BELONGS_TO_CATEGORY = 'BELONGS_TO_CATEGORY'
+/** From an Entity to a shared Capability it has. */
+export const HAS_CAPABILITY = 'HAS_CAPABILITY'
 
 /** Something an Entity can do or has (see CONTEXT.md). */
 @Node({ label: CAPABILITY_LABEL })
