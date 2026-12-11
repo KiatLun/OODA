@@ -69,7 +69,7 @@ const MOVE_TO_CATEGORY = `
 `
 
 /** A category exists only while at least one Capability belongs to it. */
-const DELETE_EMPTY_CATEGORIES = `
+export const DELETE_EMPTY_CATEGORIES = `
   MATCH (cat:${CAPABILITY_CATEGORY_LABEL})
   WHERE NOT (cat)<-[:${BELONGS_TO_CATEGORY}]-()
   DELETE cat

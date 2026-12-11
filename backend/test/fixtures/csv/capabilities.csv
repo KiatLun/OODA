@@ -1,0 +1,7 @@
+capabilityId,name,category
+CAP-001,Radio,Transmission
+CAP-002,Satellite,Transmission
+CAP-003,Voice Call,Communication Service
+CAP-004,Messaging,Communication Service
+CAP-005,Inventory Management,Logistics
+CAP-006,Transport Coordination,Logistics
