@@ -1,13 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common'
 import { Capability, CapabilityCategory } from './capability'
-import { CapabilityChanges, CapabilityRepository } from './capability.repository'
+import { CapabilityChanges, CapabilityRepository, NewCapability } from './capability.repository'
 
 @Injectable()
 export class CapabilitiesService {
   constructor(private readonly repository: CapabilityRepository) {}
 
-  create(name: string, category: string): Promise<Capability> {
-    return this.repository.create(name, category)
+  create(capability: NewCapability): Promise<Capability> {
+    return this.repository.create(capability)
   }
 
   findAll(): Promise<Capability[]> {

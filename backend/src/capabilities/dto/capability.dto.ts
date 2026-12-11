@@ -1,13 +1,11 @@
 import { ApiProperty, PartialType } from '@nestjs/swagger'
-import { Transform } from 'class-transformer'
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator'
-
-const trim = Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+import { Trim } from '../../common/trim.decorator'
 
 /** Body for creating a Capability. Values are trimmed. */
 export class CreateCapabilityDto {
   @ApiProperty({ example: 'Radio', maxLength: 200 })
-  @trim
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(200)
@@ -18,7 +16,7 @@ export class CreateCapabilityDto {
     maxLength: 100,
     description: 'Category name. The category is created if it does not exist yet.',
   })
-  @trim
+  @Trim()
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)

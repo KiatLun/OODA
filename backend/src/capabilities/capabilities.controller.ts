@@ -8,7 +8,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger'
 import { CapabilitiesService } from './capabilities.service'
-import { Capability, CapabilityCategory } from './capability'
+import { Capability } from './capability'
 import { CreateCapabilityDto, UpdateCapabilityDto } from './dto/capability.dto'
 
 @ApiTags('capabilities')
@@ -20,7 +20,7 @@ export class CapabilitiesController {
   @ApiCreatedResponse({ type: Capability, description: 'Created, with the next generated ID.' })
   @ApiBadRequestResponse()
   create(@Body() body: CreateCapabilityDto): Promise<Capability> {
-    return this.capabilities.create(body.name, body.category)
+    return this.capabilities.create(body)
   }
 
   @Get()
@@ -56,17 +56,5 @@ export class CapabilitiesController {
   @ApiNotFoundResponse()
   delete(@Param('capabilityId') capabilityId: string): Promise<void> {
     return this.capabilities.delete(capabilityId)
-  }
-}
-
-@ApiTags('capabilities')
-@Controller('capability-categories')
-export class CapabilityCategoriesController {
-  constructor(private readonly capabilities: CapabilitiesService) {}
-
-  @Get()
-  @ApiOkResponse({ type: [CapabilityCategory] })
-  findAll(): Promise<CapabilityCategory[]> {
-    return this.capabilities.findAllCategories()
   }
 }

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
-import { nextIdCypher, withIdRetry } from '../database/next-id'
+import type { Runnable } from 'neogma'
+import { compareSequentialIds, nextIdCypher, retryOnUniquenessViolation } from '../database/next-id'
 import { Capability, CapabilityCategory } from './capability'
 import {
   BELONGS_TO_CATEGORY,
@@ -8,10 +9,13 @@ import {
   CAPABILITY_ID_PREFIX,
   CAPABILITY_LABEL,
   CapabilityCategoryNode,
+  CapabilityNode,
 } from './capability.nodes'
 
+type CapabilityModel = ModelOf<typeof CapabilityNode>
 type CategoryModel = ModelOf<typeof CapabilityCategoryNode>
 
+/** Projects `c` (a Capability) with the name of its category. */
 const RETURN_CAPABILITY = `
   OPTIONAL MATCH (c)-[:${BELONGS_TO_CATEGORY}]->(cat:${CAPABILITY_CATEGORY_LABEL})
   RETURN c.capabilityId AS capabilityId, c.name AS name, cat.name AS category
@@ -26,17 +30,14 @@ const CREATE_CAPABILITY = `
   ${RETURN_CAPABILITY}
 `
 
-const FIND_CAPABILITIES = `
-  MATCH (c:${CAPABILITY_LABEL})
-  WHERE $capabilityId IS NULL OR c.capabilityId = $capabilityId
-  WITH c ORDER BY c.capabilityId
+const FIND_CAPABILITY = `
+  MATCH (c:${CAPABILITY_LABEL} {capabilityId: $capabilityId})
   ${RETURN_CAPABILITY}
 `
 
-const RENAME_CAPABILITY = `
-  MATCH (c:${CAPABILITY_LABEL} {capabilityId: $capabilityId})
-  SET c.name = $name
-  RETURN c.capabilityId AS capabilityId
+const FIND_ALL_CAPABILITIES = `
+  MATCH (c:${CAPABILITY_LABEL})
+  ${RETURN_CAPABILITY}
 `
 
 /** Replaces the Capability's category link, so it always has exactly one. */
@@ -47,93 +48,95 @@ const MOVE_TO_CATEGORY = `
   WITH DISTINCT c
   MERGE (cat:${CAPABILITY_CATEGORY_LABEL} {name: $category})
   CREATE (c)-[:${BELONGS_TO_CATEGORY}]->(cat)
-  RETURN c.capabilityId AS capabilityId
 `
 
-const DELETE_CAPABILITY = `
-  MATCH (c:${CAPABILITY_LABEL} {capabilityId: $capabilityId})
-  DETACH DELETE c
-  RETURN count(*) AS deleted
-`
-
-export interface CapabilityChanges {
-  name?: string
-  category?: string
+export interface NewCapability {
+  name: string
+  category: string
 }
+
+export type CapabilityChanges = Partial<NewCapability>
 
 /**
  * Reads and writes Capabilities and Capability Categories. The only place
  * that knows how they are stored. A category is only ever a node linked by
- * BELONGS_TO_CATEGORY, never a property on the Capability.
+ * BELONGS_TO_CATEGORY, never a property on the Capability. Plain node
+ * changes use the Neogma models; anything spanning the category link uses Cypher.
  */
 @Injectable()
 export class CapabilityRepository {
   constructor(
-    @Inject(getModelToken(CapabilityCategoryNode)) private readonly categories: CategoryModel,
+    @Inject(getModelToken(CapabilityNode)) private readonly capabilityModel: CapabilityModel,
+    @Inject(getModelToken(CapabilityCategoryNode)) private readonly categoryModel: CategoryModel,
     private readonly neogmaService: NeogmaService
   ) {}
 
-  private get queryRunner() {
-    return this.neogmaService.neogma.queryRunner
+  private get neogma() {
+    return this.neogmaService.neogma
   }
 
-  async create(name: string, category: string): Promise<Capability> {
-    return withIdRetry(async () => {
-      const result = await this.queryRunner.run(CREATE_CAPABILITY, { name, category })
+  async create(capability: NewCapability): Promise<Capability> {
+    return retryOnUniquenessViolation(async () => {
+      const result = await this.neogma.queryRunner.run(CREATE_CAPABILITY, capability)
       return toCapability(result.records[0])
     })
   }
 
-  async findById(capabilityId: string): Promise<Capability | null> {
-    const result = await this.queryRunner.run(FIND_CAPABILITIES, { capabilityId })
+  async findById(capabilityId: string, tx?: Runnable): Promise<Capability | null> {
+    const result = await this.neogma.queryRunner.run(FIND_CAPABILITY, { capabilityId }, tx)
     return result.records.length ? toCapability(result.records[0]) : null
   }
 
   async findAll(): Promise<Capability[]> {
-    const result = await this.queryRunner.run(FIND_CAPABILITIES, { capabilityId: null })
-    return result.records.map(toCapability)
+    const result = await this.neogma.queryRunner.run(FIND_ALL_CAPABILITIES)
+    return result.records
+      .map(toCapability)
+      .sort((a, b) => compareSequentialIds(a.capabilityId, b.capabilityId))
   }
 
-  /** Applies the changes in one transaction. Returns null if the Capability doesn't exist. */
+  /**
+   * Renames and/or moves the Capability in one transaction and returns it as
+   * it is after the change, or null if it doesn't exist.
+   */
   async update(capabilityId: string, changes: CapabilityChanges): Promise<Capability | null> {
-    const found = await withIdRetry(() =>
-      this.neogmaService.neogma.getTransaction(null, async (tx) => {
-        let exists = true
+    return retryOnUniquenessViolation(() =>
+      this.neogma.getTransaction(null, async (tx) => {
+        if (!(await this.findById(capabilityId, tx))) return null
         if (changes.name !== undefined) {
-          const renamed = await this.queryRunner.run(
-            RENAME_CAPABILITY,
-            { capabilityId, name: changes.name },
-            tx
+          await this.capabilityModel.update(
+            { name: changes.name },
+            { where: { capabilityId }, session: tx }
           )
-          exists = renamed.records.length > 0
         }
-        if (exists && changes.category !== undefined) {
-          const moved = await this.queryRunner.run(
+        if (changes.category !== undefined) {
+          await this.neogma.queryRunner.run(
             MOVE_TO_CATEGORY,
             { capabilityId, category: changes.category },
             tx
           )
-          exists = moved.records.length > 0
         }
-        return exists
+        return this.findById(capabilityId, tx)
       })
     )
-    return found ? this.findById(capabilityId) : null
   }
 
   /** Deletes the Capability and all its relationships. Returns false if it didn't exist. */
   async delete(capabilityId: string): Promise<boolean> {
-    const result = await this.queryRunner.run(DELETE_CAPABILITY, { capabilityId })
-    return result.records[0].get('deleted').toNumber() > 0
+    const deleted = await this.capabilityModel.delete({ where: { capabilityId }, detach: true })
+    return deleted > 0
   }
 
   async findAllCategories(): Promise<CapabilityCategory[]> {
-    const found = await this.categories.findMany({ order: [['name', 'ASC']], plain: true })
+    const found = await this.categoryModel.findMany({ order: [['name', 'ASC']], plain: true })
     return found.map((c) => ({ name: c.name }))
   }
 }
 
-function toCapability(record: { get(key: string): string }): Capability {
+interface CapabilityRecord {
+  get(key: 'capabilityId' | 'name' | 'category'): string
+}
+
+function toCapability(record: CapabilityRecord): Capability {
   return {
     capabilityId: record.get('capabilityId'),
     name: record.get('name'),

@@ -92,6 +92,13 @@ describe('Capabilities (e2e)', () => {
         ])
     })
 
+    it('orders IDs by number, so CAP-1000 comes after CAP-999', async () => {
+      await runCypher(app, "CREATE (:Capability {capabilityId: 'CAP-1000', name: 'b'})")
+      await runCypher(app, "CREATE (:Capability {capabilityId: 'CAP-999', name: 'a'})")
+      const res = await api().get('/api/capabilities').expect(200)
+      expect(res.body.map((c) => c.capabilityId)).toEqual(['CAP-999', 'CAP-1000'])
+    })
+
     it('returns one Capability, or 404', async () => {
       await create('Radio', 'Transmission')
       await api()
