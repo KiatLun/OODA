@@ -3,6 +3,8 @@ import { Node, NodeEntity, PrimaryKey, Property, Type } from 'neogma/legacy'
 export const CAPABILITY_LABEL = 'Capability'
 export const CAPABILITY_CATEGORY_LABEL = 'CapabilityCategory'
 export const CAPABILITY_ID_PREFIX = 'CAP'
+export const CAPABILITY_NAME_MAX_LENGTH = 200
+export const CATEGORY_NAME_MAX_LENGTH = 100
 export const BELONGS_TO_CATEGORY = 'BELONGS_TO_CATEGORY'
 /** From an Entity to a shared Capability it has. */
 export const HAS_CAPABILITY = 'HAS_CAPABILITY'

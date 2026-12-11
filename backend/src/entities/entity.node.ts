@@ -2,6 +2,7 @@ import { Node, NodeEntity, PrimaryKey, Property, Type } from 'neogma/legacy'
 
 export const ENTITY_LABEL = 'Entity'
 export const ENTITY_ID_PREFIX = 'ENT'
+export const ENTITY_NAME_MAX_LENGTH = 200
 /** From an Entity to the Entity directly above it (Subordination). */
 export const SUBORDINATE_TO = 'SUBORDINATE_TO'
 
