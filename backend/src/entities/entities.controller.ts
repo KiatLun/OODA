@@ -14,26 +14,26 @@ import { Entity } from './entity'
 @ApiTags('entities')
 @Controller('entities')
 export class EntitiesController {
-  constructor(private readonly entities: EntitiesService) {}
+  constructor(private readonly entitiesService: EntitiesService) {}
 
   @Post()
   @ApiCreatedResponse({ type: Entity, description: 'Created, with the next generated Entity ID.' })
   @ApiBadRequestResponse({ description: 'The name is missing, empty or too long.' })
   create(@Body() body: EntityNameDto): Promise<Entity> {
-    return this.entities.create(body.name)
+    return this.entitiesService.create(body.name)
   }
 
   @Get()
   @ApiOkResponse({ type: [Entity] })
   findAll(): Promise<Entity[]> {
-    return this.entities.findAll()
+    return this.entitiesService.findAll()
   }
 
   @Get(':entityId')
   @ApiOkResponse({ type: Entity })
   @ApiNotFoundResponse()
   findOne(@Param('entityId') entityId: string): Promise<Entity> {
-    return this.entities.findById(entityId)
+    return this.entitiesService.findById(entityId)
   }
 
   @Patch(':entityId')
@@ -41,7 +41,7 @@ export class EntitiesController {
   @ApiBadRequestResponse()
   @ApiNotFoundResponse()
   rename(@Param('entityId') entityId: string, @Body() body: EntityNameDto): Promise<Entity> {
-    return this.entities.rename(entityId, body.name)
+    return this.entitiesService.rename(entityId, body.name)
   }
 
   @Delete(':entityId')
@@ -49,6 +49,6 @@ export class EntitiesController {
   @ApiNoContentResponse({ description: 'Deleted, along with all its relationships.' })
   @ApiNotFoundResponse()
   delete(@Param('entityId') entityId: string): Promise<void> {
-    return this.entities.delete(entityId)
+    return this.entitiesService.delete(entityId)
   }
 }
