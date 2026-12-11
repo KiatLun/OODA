@@ -1,9 +1,29 @@
 {
-  "moduleFileExtensions": ["js", "json", "ts"],
+  "moduleFileExtensions": [
+    "js",
+    "mjs",
+    "json",
+    "ts"
+  ],
   "rootDir": ".",
   "testEnvironment": "node",
   "testRegex": ".e2e-spec.ts$",
   "transform": {
-    "^.+\\.(t|j)s$": "ts-jest"
-  }
+    "^.+\\.m?[tj]s$": [
+      "ts-jest",
+      {
+        "tsconfig": {
+          "allowJs": true
+        },
+        "isolatedModules": true
+      }
+    ]
+  },
+  "globalSetup": "<rootDir>/neo4j-test-container.ts",
+  "globalTeardown": "<rootDir>/stop-neo4j-test-container.ts",
+  "testTimeout": 60000,
+  "maxWorkers": 1,
+  "transformIgnorePatterns": [
+    "node_modules/(?!typebox/)"
+  ]
 }
