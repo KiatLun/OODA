@@ -47,8 +47,10 @@ export class EntityRepository {
 
   /** Deletes the Entity and all its relationships. Returns false if it didn't exist. */
   async delete(entityId: string): Promise<boolean> {
-    const deleted = await this.entityModel.delete({ where: { entityId }, detach: true })
-    return deleted > 0
+    return retryOnWriteConflict(async () => {
+      const deleted = await this.entityModel.delete({ where: { entityId }, detach: true })
+      return deleted > 0
+    })
   }
 }
 
