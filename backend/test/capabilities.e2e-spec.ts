@@ -1,0 +1,195 @@
+import { INestApplication } from '@nestjs/common'
+import * as request from 'supertest'
+import { clearGraph, createTestApp, runCypher } from './test-app'
+
+describe('Capabilities (e2e)', () => {
+  let app: INestApplication
+  const api = () => request(app.getHttpServer())
+  const create = (name: string, category: string) =>
+    api().post('/api/capabilities').send({ name, category })
+  const count = async (cypher: string) =>
+    (await runCypher(app, cypher)).records[0].get('n').toNumber()
+
+  beforeAll(async () => {
+    app = await createTestApp()
+  })
+
+  beforeEach(async () => {
+    await clearGraph(app)
+  })
+
+  afterAll(async () => {
+    await app.close()
+  })
+
+  describe('POST /api/capabilities', () => {
+    it('creates a Capability with the next ID, linked to exactly one category', async () => {
+      const res = await create('Radio', 'Transmission').expect(201)
+      expect(res.body).toEqual({ capabilityId: 'CAP-001', name: 'Radio', category: 'Transmission' })
+      expect(
+        await count(
+          "MATCH (:Capability {capabilityId: 'CAP-001'})-[:BELONGS_TO_CATEGORY]->(:CapabilityCategory {name: 'Transmission'}) RETURN count(*) AS n"
+        )
+      ).toBe(1)
+    })
+
+    it('does not store the category as a property on the Capability', async () => {
+      await create('Radio', 'Transmission').expect(201)
+      const res = await runCypher(app, 'MATCH (c:Capability) RETURN keys(c) AS keys')
+      expect(res.records[0].get('keys').sort()).toEqual(['capabilityId', 'name'])
+    })
+
+    it('reuses an existing category instead of creating a duplicate', async () => {
+      await create('Radio', 'Transmission').expect(201)
+      await create('Satellite', 'Transmission').expect(201)
+      expect(
+        await count("MATCH (cc:CapabilityCategory {name: 'Transmission'}) RETURN count(cc) AS n")
+      ).toBe(1)
+    })
+
+    it('continues after the highest existing ID, including IDs from a CSV import', async () => {
+      await runCypher(app, "CREATE (:Capability {capabilityId: 'CAP-006', name: 'Transport'})")
+      const res = await create('Messaging', 'Communication Service').expect(201)
+      expect(res.body.capabilityId).toBe('CAP-007')
+    })
+
+    it('gives concurrent creates in a new category distinct IDs and one category', async () => {
+      const responses = await Promise.all(
+        Array.from({ length: 5 }, (_, i) => create(`C${i}`, 'Logistics'))
+      )
+      expect(responses.map((r) => r.status)).toEqual([201, 201, 201, 201, 201])
+      expect(new Set(responses.map((r) => r.body.capabilityId)).size).toBe(5)
+      expect(await count('MATCH (cc:CapabilityCategory) RETURN count(cc) AS n')).toBe(1)
+    })
+
+    it('trims the name and category', async () => {
+      const res = await create('  Radio ', ' Transmission  ').expect(201)
+      expect(res.body).toMatchObject({ name: 'Radio', category: 'Transmission' })
+    })
+
+    it.each([
+      {},
+      { name: 'Radio' },
+      { category: 'Transmission' },
+      { name: ' ', category: 'Transmission' },
+      { name: 'Radio', category: '' },
+      { name: 'Radio', category: 'Transmission', capabilityId: 'CAP-900' },
+    ])('rejects an invalid body %j', async (body) => {
+      await api().post('/api/capabilities').send(body).expect(400)
+    })
+  })
+
+  describe('GET /api/capabilities', () => {
+    it('lists all Capabilities with their categories, ordered by ID', async () => {
+      await create('Radio', 'Transmission')
+      await create('Inventory Management', 'Logistics')
+      await api()
+        .get('/api/capabilities')
+        .expect(200)
+        .expect([
+          { capabilityId: 'CAP-001', name: 'Radio', category: 'Transmission' },
+          { capabilityId: 'CAP-002', name: 'Inventory Management', category: 'Logistics' },
+        ])
+    })
+
+    it('returns one Capability, or 404', async () => {
+      await create('Radio', 'Transmission')
+      await api()
+        .get('/api/capabilities/CAP-001')
+        .expect(200)
+        .expect({ capabilityId: 'CAP-001', name: 'Radio', category: 'Transmission' })
+      await api().get('/api/capabilities/CAP-404').expect(404)
+    })
+  })
+
+  describe('PATCH /api/capabilities/:capabilityId', () => {
+    it('renames a Capability', async () => {
+      await create('Radio', 'Transmission')
+      await api()
+        .patch('/api/capabilities/CAP-001')
+        .send({ name: 'HF Radio' })
+        .expect(200)
+        .expect({ capabilityId: 'CAP-001', name: 'HF Radio', category: 'Transmission' })
+    })
+
+    it('moves a Capability to another category, leaving exactly one link', async () => {
+      await create('Voice Call', 'Transmission')
+      await api()
+        .patch('/api/capabilities/CAP-001')
+        .send({ category: 'Communication Service' })
+        .expect(200)
+        .expect({ capabilityId: 'CAP-001', name: 'Voice Call', category: 'Communication Service' })
+      expect(
+        await count('MATCH (:Capability)-[r:BELONGS_TO_CATEGORY]->() RETURN count(r) AS n')
+      ).toBe(1)
+    })
+
+    it('can rename and move at once', async () => {
+      await create('Radio', 'Transmission')
+      await api()
+        .patch('/api/capabilities/CAP-001')
+        .send({ name: 'Satellite', category: 'Space' })
+        .expect(200)
+        .expect({ capabilityId: 'CAP-001', name: 'Satellite', category: 'Space' })
+    })
+
+    it('keeps one link when moved to the category it is already in', async () => {
+      await create('Radio', 'Transmission')
+      await api().patch('/api/capabilities/CAP-001').send({ category: 'Transmission' }).expect(200)
+      expect(await count('MATCH ()-[r:BELONGS_TO_CATEGORY]->() RETURN count(r) AS n')).toBe(1)
+    })
+
+    it('rejects an empty body and empty values', async () => {
+      await create('Radio', 'Transmission')
+      await api().patch('/api/capabilities/CAP-001').send({}).expect(400)
+      await api().patch('/api/capabilities/CAP-001').send({ category: ' ' }).expect(400)
+    })
+
+    it('returns 404 for an unknown ID', async () => {
+      await api().patch('/api/capabilities/CAP-404').send({ name: 'x' }).expect(404)
+      await api().patch('/api/capabilities/CAP-404').send({ category: 'x' }).expect(404)
+      expect(await count('MATCH (cc:CapabilityCategory) RETURN count(cc) AS n')).toBe(0)
+    })
+  })
+
+  describe('DELETE /api/capabilities/:capabilityId', () => {
+    it('deletes the Capability and its relationships, keeping Entities and the category', async () => {
+      await create('Radio', 'Transmission')
+      await runCypher(
+        app,
+        `MATCH (c:Capability {capabilityId: 'CAP-001'})
+         CREATE (:Entity {entityId: 'ENT-001', name: 'Army HQ'})-[:HAS_CAPABILITY]->(c)`
+      )
+      await api().delete('/api/capabilities/CAP-001').expect(204)
+      await api().get('/api/capabilities/CAP-001').expect(404)
+      expect(await count('MATCH ()-[r]->() RETURN count(r) AS n')).toBe(0)
+      expect(await count('MATCH (n:Entity|CapabilityCategory) RETURN count(n) AS n')).toBe(2)
+    })
+
+    it('returns 404 for an unknown ID', async () => {
+      await api().delete('/api/capabilities/CAP-404').expect(404)
+    })
+  })
+
+  describe('GET /api/capability-categories', () => {
+    it('lists categories by name', async () => {
+      await create('Radio', 'Transmission')
+      await create('Inventory Management', 'Logistics')
+      await api()
+        .get('/api/capability-categories')
+        .expect(200)
+        .expect([{ name: 'Logistics' }, { name: 'Transmission' }])
+    })
+  })
+
+  it('lists the Capability endpoints in Swagger', async () => {
+    const res = await api().get('/api/docs-json').expect(200)
+    expect(Object.keys(res.body.paths)).toEqual(
+      expect.arrayContaining([
+        '/api/capabilities',
+        '/api/capabilities/{capabilityId}',
+        '/api/capability-categories',
+      ])
+    )
+  })
+})
