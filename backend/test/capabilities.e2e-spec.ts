@@ -150,6 +150,11 @@ describe('Capabilities (e2e)', () => {
       await create('Radio', 'Transmission')
       await api().patch('/api/capabilities/CAP-001').send({}).expect(400)
       await api().patch('/api/capabilities/CAP-001').send({ category: ' ' }).expect(400)
+      await api().patch('/api/capabilities/CAP-001').send({ name: null }).expect(400)
+      await api().patch('/api/capabilities/CAP-001').send({ category: null }).expect(400)
+      await api()
+        .get('/api/capabilities/CAP-001')
+        .expect({ capabilityId: 'CAP-001', name: 'Radio', category: 'Transmission' })
     })
 
     it('returns 404 for an unknown ID', async () => {
