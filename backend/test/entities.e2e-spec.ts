@@ -80,6 +80,13 @@ describe('Entities (e2e)', () => {
       ])
     })
 
+    it('orders IDs by number, so ENT-1000 comes after ENT-999', async () => {
+      await runCypher(app, "CREATE (:Entity {entityId: 'ENT-1000', name: 'b'})")
+      await runCypher(app, "CREATE (:Entity {entityId: 'ENT-999', name: 'a'})")
+      const res = await api().get('/api/entities').expect(200)
+      expect(res.body.map((e) => e.entityId)).toEqual(['ENT-999', 'ENT-1000'])
+    })
+
     it('returns an empty list when there are none', async () => {
       await api().get('/api/entities').expect(200).expect([])
     })

@@ -9,6 +9,7 @@ import { Neo4jError } from 'neo4j-driver'
  * The query expects `$props` (other properties to set) and returns the node as `n`.
  */
 export function createWithNextIdCypher(label: string, idProperty: string, prefix: string): string {
+  assertIdentifiers(label, idProperty, prefix)
   return `
     OPTIONAL MATCH (existing:${label})
     WHERE existing.${idProperty} =~ '${prefix}-[0-9]+'
@@ -22,6 +23,26 @@ export function createWithNextIdCypher(label: string, idProperty: string, prefix
   `
 }
 
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/
+
+/**
+ * The label, property and prefix are pasted into Cypher, so they must be
+ * code constants, never user input. This guard makes misuse fail loudly.
+ */
+function assertIdentifiers(...values: string[]): void {
+  for (const value of values) {
+    if (!IDENTIFIER.test(value)) throw new Error(`Unsafe Cypher identifier: ${value}`)
+  }
+}
+
+/**
+ * Orders sequential IDs by their number, so ENT-999 comes before ENT-1000.
+ * Assumes IDs share one prefix; shorter IDs (fewer digits) sort first.
+ */
+export function compareSequentialIds(a: string, b: string): number {
+  return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)
+}
+
 /** True when a write failed because a uniqueness constraint was violated. */
 export function isUniquenessViolation(error: unknown): boolean {
   return (
@@ -31,10 +52,14 @@ export function isUniquenessViolation(error: unknown): boolean {
 }
 
 /**
- * Runs a create-with-next-ID write, retrying when a concurrent create took the
- * same ID first (the uniqueness constraint rejects the second one).
+ * Runs a write, retrying when a concurrent write got there first and a
+ * uniqueness constraint rejected this one, e.g. two creates picking the same
+ * next ID, or two MERGEs creating the same Capability Category.
  */
-export async function withIdRetry<T>(create: () => Promise<T>, attempts = 5): Promise<T> {
+export async function retryOnUniquenessViolation<T>(
+  create: () => Promise<T>,
+  attempts = 5
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await create()
