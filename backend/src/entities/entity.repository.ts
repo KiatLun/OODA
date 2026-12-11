@@ -6,6 +6,7 @@ import {
   createWithNextIdCypher,
   retryOnWriteConflict,
 } from '../database/next-id'
+import { findMissingIds, missingIdsCypher } from '../database/missing-ids'
 import { runUpsertBatches, UpsertCounts } from '../database/upsert-batches'
 import { Entity } from './entity'
 import { ENTITY_ID_PREFIX, ENTITY_LABEL, EntityNode } from './entity.node'
@@ -13,6 +14,8 @@ import { ENTITY_ID_PREFIX, ENTITY_LABEL, EntityNode } from './entity.node'
 type EntityModel = ModelOf<typeof EntityNode>
 
 const CREATE_ENTITY = createWithNextIdCypher(ENTITY_LABEL, 'entityId', ENTITY_ID_PREFIX)
+
+const FIND_MISSING_ENTITIES = missingIdsCypher(ENTITY_LABEL, 'entityId')
 
 /** Adds or renames Entities by ID, counting how many were created and renamed. */
 const UPSERT_ENTITIES = `
@@ -65,6 +68,12 @@ export class EntityRepository {
   async upsertMany(entities: Entity[], tx: Runnable): Promise<UpsertCounts> {
     const { queryRunner } = this.neogmaService.neogma
     return runUpsertBatches(queryRunner.run.bind(queryRunner), UPSERT_ENTITIES, entities, tx)
+  }
+
+  /** Which of the IDs have no Entity, read inside the transaction if one is given. */
+  async findMissingIds(entityIds: string[], tx?: Runnable): Promise<string[]> {
+    const { queryRunner } = this.neogmaService.neogma
+    return findMissingIds(queryRunner.run.bind(queryRunner), FIND_MISSING_ENTITIES, entityIds, tx)
   }
 
   /** Deletes the Entity and all its relationships. Returns false if it didn't exist. */

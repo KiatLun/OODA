@@ -3,6 +3,7 @@ import { NeogmaService } from '@neogma/nest'
 import type { Runnable } from 'neogma'
 import { compareSequentialIds, retryOnWriteConflict } from '../database/next-id'
 import { TAKE_STRUCTURE_LOCK } from '../database/structure-lock'
+import { runUpsertBatches, UpsertCounts } from '../database/upsert-batches'
 import { Entity } from '../entities/entity'
 import { ENTITY_LABEL, SUBORDINATE_TO } from '../entities/entity.node'
 import { Subordinate, SubordinateScope } from './subordinate'
@@ -22,9 +23,8 @@ const SET_SUPERIOR = `
          WHEN e = s OR EXISTS { (s)-[:${SUBORDINATE_TO}*1..]->(e) } THEN 'would-create-loop'
          ELSE 'set'
        END AS outcome
-  CALL {
-    WITH e, s, outcome
-    WITH e, s, outcome WHERE outcome = 'set'
+  CALL (e, s, outcome) {
+    WITH e, s WHERE outcome = 'set'
     OPTIONAL MATCH (e)-[old:${SUBORDINATE_TO}]->()
     DELETE old
     WITH DISTINCT e, s
@@ -81,6 +81,54 @@ const ALL_SUBORDINATES = `
   }] AS subordinates
 `
 
+/**
+ * Sets each row's superior, replacing any other. Both Entities must exist;
+ * `matched` shows if one vanished. A link already in place is left alone,
+ * and the Entities whose superior changed are returned for the loop check.
+ */
+const SET_SUPERIORS = `
+  UNWIND $rows AS row
+  MATCH (e:${ENTITY_LABEL} {entityId: row.entityId})
+  MATCH (s:${ENTITY_LABEL} {entityId: row.superiorId})
+  OPTIONAL MATCH (e)-[old:${SUBORDINATE_TO}]->(previous)
+  WITH e, s, collect(old) AS olds, collect(previous) AS previous
+  WITH e, s, olds, size(olds) = 0 AS isNew, previous = [s] AS alreadySet
+  CALL (e, s, olds, alreadySet) {
+    WITH e, s, olds WHERE NOT alreadySet
+    FOREACH (old IN olds | DELETE old)
+    CREATE (e)-[:${SUBORDINATE_TO}]->(s)
+  }
+  RETURN count(*) AS matched,
+         sum(CASE WHEN isNew THEN 1 ELSE 0 END) AS created,
+         sum(CASE WHEN NOT isNew AND NOT alreadySet THEN 1 ELSE 0 END) AS updated,
+         collect(CASE WHEN NOT alreadySet THEN e.entityId END) AS changed
+`
+
+/**
+ * Which of the new links close a loop: placing e under s does if s can
+ * already reach e by going up. Any new loop must use a new link, so loops
+ * loaded by hand earlier don't reject an upload that leaves them alone.
+ * shortestPath searches breadth-first, so many superiors stay cheap.
+ */
+const LINKS_CLOSING_LOOPS = `
+  UNWIND $entityIds AS entityId
+  MATCH (e:${ENTITY_LABEL} {entityId: entityId})-[:${SUBORDINATE_TO}]->(s)
+  MATCH path = shortestPath((s)-[:${SUBORDINATE_TO}*1..]->(e))
+  RETURN collect(DISTINCT entityId) AS inLoops
+`
+
+/** One Entity's superior, as set by an import. */
+export interface SuperiorLink {
+  entityId: string
+  superiorId: string
+}
+
+export interface SetSuperiorsResult {
+  counts: UpsertCounts
+  /** Entities left in a loop of superiors. The caller must roll back if any. */
+  entitiesInLoops: string[]
+}
+
 export type SetSuperiorResult =
   | { outcome: 'set'; chainOfCommand: Entity[] }
   | { outcome: 'entity-not-found' | 'superior-not-found' | 'would-create-loop' }
@@ -96,6 +144,24 @@ export class SubordinationRepository {
 
   private get neogma() {
     return this.neogmaService.neogma
+  }
+
+  /**
+   * Sets many superiors inside the caller's transaction, under the structure
+   * lock, then reports any Entity the changes left in a loop. Each Entity
+   * may appear only once in `links`.
+   */
+  async setSuperiors(links: SuperiorLink[], tx: Runnable): Promise<SetSuperiorsResult> {
+    if (!links.length)
+      return { counts: { created: 0, updated: 0, unchanged: 0 }, entitiesInLoops: [] }
+    await this.run(TAKE_STRUCTURE_LOCK, {}, tx)
+    const changed: string[] = []
+    const counts = await runUpsertBatches(this.run.bind(this), SET_SUPERIORS, links, tx, (record) =>
+      changed.push(...record.get('changed'))
+    )
+    if (!changed.length) return { counts, entitiesInLoops: [] }
+    const loops = await this.run(LINKS_CLOSING_LOOPS, { entityIds: changed }, tx)
+    return { counts, entitiesInLoops: loops.records[0].get('inLoops') }
   }
 
   /**

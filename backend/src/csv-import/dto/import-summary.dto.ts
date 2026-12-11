@@ -18,4 +18,16 @@ export class ImportSummaryDto {
 
   @ApiPropertyOptional({ type: ImportCountsDto })
   capabilities?: ImportCountsDto
+
+  @ApiPropertyOptional({
+    type: ImportCountsDto,
+    description: 'Superiors: created = first superior, updated = moved to a new superior',
+  })
+  relationships?: ImportCountsDto
+
+  @ApiPropertyOptional({
+    type: ImportCountsDto,
+    description: 'Entity–Capability links; never updated',
+  })
+  entityCapabilities?: ImportCountsDto
 }

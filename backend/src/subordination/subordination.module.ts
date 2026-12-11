@@ -6,5 +6,6 @@ import { SubordinationService } from './subordination.service'
 @Module({
   controllers: [SubordinationController],
   providers: [SubordinationService, SubordinationRepository],
+  exports: [SubordinationRepository],
 })
 export class SubordinationModule {}

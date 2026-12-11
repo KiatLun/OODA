@@ -37,7 +37,7 @@ const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/
  * The label, property and prefix are pasted into Cypher, so they must be
  * code constants, never user input. This guard makes misuse fail loudly.
  */
-function assertIdentifiers(...values: string[]): void {
+export function assertIdentifiers(...values: string[]): void {
   for (const value of values) {
     if (!IDENTIFIER.test(value)) throw new Error(`Unsafe Cypher identifier: ${value}`)
   }
@@ -50,6 +50,13 @@ function assertIdentifiers(...values: string[]): void {
 export function compareSequentialIds(a: string, b: string): number {
   return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)
 }
+
+/**
+ * A write found fewer nodes than it was checked against moments earlier,
+ * because a concurrent transaction deleted some. Retried like other conflicts,
+ * so the retry's checks report what is now missing.
+ */
+export class ConcurrentChangeError extends Error {}
 
 /** True when a write failed because a uniqueness constraint was violated. */
 export function isUniquenessViolation(error: unknown): boolean {
@@ -65,6 +72,7 @@ export function isUniquenessViolation(error: unknown): boolean {
  * before it could use it, or Neo4j reported a transient error such as a deadlock.
  */
 export function isWriteConflict(error: unknown): boolean {
+  if (error instanceof ConcurrentChangeError) return true
   if (!(error instanceof Neo4jError)) return false
   return (
     isUniquenessViolation(error) ||
