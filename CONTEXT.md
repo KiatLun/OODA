@@ -16,7 +16,7 @@ _Avoid_: parent/child, reports to
 Something an Entity can do or has, for example Radio or Inventory Management. Identified by a Capability ID such as `CAP-001`, and has a name. Belongs to one Capability Category. Each Capability exists once and is shared by every Entity that has it. Moving a Capability to another category replaces its old one.
 
 **Capability Category**:
-A grouping of Capabilities, for example Transmission, Communication Service or Logistics. Each category exists once and is shared by its Capabilities.
+A grouping of Capabilities, for example Transmission, Communication Service or Logistics. Each category exists once and is shared by its Capabilities. Category names are compared ignoring case and extra spaces, so "transmission" and "Transmission" are the same category; it keeps the spelling it was first created with. A category exists only while at least one Capability belongs to it.
 
 **Has capability** (`HAS_CAPABILITY`):
 The relationship from an Entity to a Capability it has.

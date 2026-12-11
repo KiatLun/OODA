@@ -30,13 +30,25 @@ describe('Neo4j foundation (e2e)', () => {
         'entity_id_unique',
         'capability_id_unique',
         'capability_category_unique',
+        'capability_category_key_unique',
       ])
     )
-    expect(GRAPH_CONSTRAINTS).toHaveLength(3)
+    expect(GRAPH_CONSTRAINTS).toHaveLength(4)
   })
 
   it('applying the constraints again does not fail', async () => {
     await expect(app.get(GraphSchemaService).onModuleInit()).resolves.toBeUndefined()
+  })
+
+  it('backfills nameKey on categories created by the manual script', async () => {
+    await runCypher(app, "MERGE (:CapabilityCategory {name: 'Backfill Test'})")
+    await app.get(GraphSchemaService).onModuleInit()
+    const res = await runCypher(
+      app,
+      "MATCH (cc:CapabilityCategory {name: 'Backfill Test'}) RETURN cc.nameKey AS key"
+    )
+    expect(res.records[0].get('key')).toBe('backfill test')
+    await runCypher(app, "MATCH (cc:CapabilityCategory {name: 'Backfill Test'}) DELETE cc")
   })
 
   it('rejects a second Entity with the same entityId', async () => {
