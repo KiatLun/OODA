@@ -47,6 +47,21 @@ describe('Capabilities (e2e)', () => {
       ).toBe(1)
     })
 
+    it('treats category names that differ only in case or spacing as one category', async () => {
+      await create('Radio', 'Communication Service').expect(201)
+      const res = await create('Messaging', '  communication   SERVICE ').expect(201)
+      expect(res.body.category).toBe('Communication Service')
+      expect(await count('MATCH (cc:CapabilityCategory) RETURN count(cc) AS n')).toBe(1)
+      await api()
+        .get('/api/capability-categories')
+        .expect([{ name: 'Communication Service' }])
+    })
+
+    it('stores new category names trimmed with single spaces', async () => {
+      const res = await create('Radio', 'Communication    Service').expect(201)
+      expect(res.body.category).toBe('Communication Service')
+    })
+
     it('continues after the highest existing ID, including IDs from a CSV import', async () => {
       await runCypher(app, "CREATE (:Capability {capabilityId: 'CAP-006', name: 'Transport'})")
       const res = await create('Messaging', 'Communication Service').expect(201)
@@ -138,6 +153,21 @@ describe('Capabilities (e2e)', () => {
         .send({ name: 'Satellite', category: 'Space' })
         .expect(200)
         .expect({ capabilityId: 'CAP-001', name: 'Satellite', category: 'Space' })
+    })
+
+    it('moves into an existing category regardless of case', async () => {
+      await create('Radio', 'Transmission')
+      await create('Voice Call', 'Communication Service')
+      await api()
+        .patch('/api/capabilities/CAP-001')
+        .send({ category: 'COMMUNICATION service' })
+        .expect(200)
+        .expect({ capabilityId: 'CAP-001', name: 'Radio', category: 'Communication Service' })
+      expect(
+        await count(
+          "MATCH (cc:CapabilityCategory {nameKey: 'communication service'}) RETURN count(cc) AS n"
+        )
+      ).toBe(1)
     })
 
     it('keeps one link when moved to the category it is already in', async () => {

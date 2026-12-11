@@ -3,6 +3,7 @@ import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
 import type { Runnable } from 'neogma'
 import { compareSequentialIds, nextIdCypher, retryOnUniquenessViolation } from '../database/next-id'
 import { Capability, CapabilityCategory } from './capability'
+import { categoryKey, displayCategoryName } from './category-name'
 import {
   BELONGS_TO_CATEGORY,
   CAPABILITY_CATEGORY_LABEL,
@@ -21,9 +22,18 @@ const RETURN_CAPABILITY = `
   RETURN c.capabilityId AS capabilityId, c.name AS name, cat.name AS category
 `
 
+/**
+ * Finds the category by its case-insensitive key, or creates it with the
+ * given spelling. An existing category keeps the spelling it was created with.
+ */
+const MERGE_CATEGORY = `
+  MERGE (cat:${CAPABILITY_CATEGORY_LABEL} {nameKey: $categoryKey})
+  ON CREATE SET cat.name = $category
+`
+
 const CREATE_CAPABILITY = `
   ${nextIdCypher(CAPABILITY_LABEL, 'capabilityId', CAPABILITY_ID_PREFIX)}
-  MERGE (cat:${CAPABILITY_CATEGORY_LABEL} {name: $category})
+  ${MERGE_CATEGORY}
   CREATE (c:${CAPABILITY_LABEL} {capabilityId: newId, name: $name})
   CREATE (c)-[:${BELONGS_TO_CATEGORY}]->(cat)
   WITH c
@@ -46,7 +56,7 @@ const MOVE_TO_CATEGORY = `
   OPTIONAL MATCH (c)-[old:${BELONGS_TO_CATEGORY}]->()
   DELETE old
   WITH DISTINCT c
-  MERGE (cat:${CAPABILITY_CATEGORY_LABEL} {name: $category})
+  ${MERGE_CATEGORY}
   CREATE (c)-[:${BELONGS_TO_CATEGORY}]->(cat)
 `
 
@@ -77,7 +87,10 @@ export class CapabilityRepository {
 
   async create(capability: NewCapability): Promise<Capability> {
     return retryOnUniquenessViolation(async () => {
-      const result = await this.neogma.queryRunner.run(CREATE_CAPABILITY, capability)
+      const result = await this.neogma.queryRunner.run(CREATE_CAPABILITY, {
+        name: capability.name,
+        ...categoryParams(capability.category),
+      })
       return toCapability(result.records[0])
     })
   }
@@ -111,7 +124,7 @@ export class CapabilityRepository {
         if (changes.category !== undefined) {
           await this.neogma.queryRunner.run(
             MOVE_TO_CATEGORY,
-            { capabilityId, category: changes.category },
+            { capabilityId, ...categoryParams(changes.category) },
             tx
           )
         }
@@ -130,6 +143,10 @@ export class CapabilityRepository {
     const found = await this.categoryModel.findMany({ order: [['name', 'ASC']], plain: true })
     return found.map((c) => ({ name: c.name }))
   }
+}
+
+function categoryParams(category: string) {
+  return { category: displayCategoryName(category), categoryKey: categoryKey(category) }
 }
 
 interface CapabilityRecord {
