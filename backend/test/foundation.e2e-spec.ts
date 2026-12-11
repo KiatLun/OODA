@@ -31,9 +31,10 @@ describe('Neo4j foundation (e2e)', () => {
         'capability_id_unique',
         'capability_category_unique',
         'capability_category_key_unique',
+        'lock_name_unique',
       ])
     )
-    expect(GRAPH_CONSTRAINTS).toHaveLength(4)
+    expect(GRAPH_CONSTRAINTS).toHaveLength(5)
   })
 
   it('applying the constraints again does not fail', async () => {
