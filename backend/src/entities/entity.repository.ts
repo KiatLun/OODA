@@ -1,6 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
-import { createWithNextIdCypher, withIdRetry } from '../database/next-id'
+import {
+  compareSequentialIds,
+  createWithNextIdCypher,
+  retryOnUniquenessViolation,
+} from '../database/next-id'
 import { Entity } from './entity'
 import { ENTITY_ID_PREFIX, ENTITY_LABEL, EntityNode } from './entity.node'
 
@@ -17,7 +21,7 @@ export class EntityRepository {
   ) {}
 
   async create(name: string): Promise<Entity> {
-    return withIdRetry(async () => {
+    return retryOnUniquenessViolation(async () => {
       const result = await this.neogmaService.neogma.queryRunner.run(CREATE_ENTITY, {
         props: { name },
       })
@@ -31,8 +35,8 @@ export class EntityRepository {
   }
 
   async findAll(): Promise<Entity[]> {
-    const found = await this.entities.findMany({ order: [['entityId', 'ASC']], plain: true })
-    return found.map(toEntity)
+    const found = await this.entities.findMany({ plain: true })
+    return found.map(toEntity).sort((a, b) => compareSequentialIds(a.entityId, b.entityId))
   }
 
   /** Returns the renamed Entity, or null if it doesn't exist. */
