@@ -22,6 +22,17 @@ describe('retryOnWriteConflict', () => {
     await expect(retryOnWriteConflict(create)).resolves.toBe('ok')
   })
 
+  it('retries when a matched node was deleted by a concurrent write', async () => {
+    const gone = new Neo4jError(
+      'Unable to load NODE',
+      'Neo.ClientError.Statement.EntityNotFound',
+      '',
+      ''
+    )
+    const create = jest.fn().mockRejectedValueOnce(gone).mockResolvedValue('ok')
+    await expect(retryOnWriteConflict(create)).resolves.toBe('ok')
+  })
+
   it('does not retry other errors', async () => {
     const create = jest.fn().mockRejectedValue(new Error('boom'))
     await expect(retryOnWriteConflict(create)).rejects.toThrow('boom')

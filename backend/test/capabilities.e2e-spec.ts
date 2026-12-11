@@ -245,7 +245,7 @@ describe('Capabilities (e2e)', () => {
     })
 
     it('handles deleting the last Capability while another is created in its category', async () => {
-      for (let round = 0; round < 5; round++) {
+      for (let round = 0; round < 20; round++) {
         await clearGraph(app)
         await create('Radio', 'Transmission').expect(201)
         const [deleted, created] = await Promise.all([
