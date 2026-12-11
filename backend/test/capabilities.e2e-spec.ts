@@ -57,6 +57,13 @@ describe('Capabilities (e2e)', () => {
         .expect([{ name: 'Communication Service' }])
     })
 
+    it('adopts a category loaded by the manual script while the app runs', async () => {
+      await runCypher(app, "MERGE (:CapabilityCategory {name: 'Transmission'})")
+      const res = await create('Radio', 'transmission').expect(201)
+      expect(res.body.category).toBe('Transmission')
+      expect(await count('MATCH (cc:CapabilityCategory) RETURN count(cc) AS n')).toBe(1)
+    })
+
     it('stores new category names trimmed with single spaces', async () => {
       const res = await create('Radio', 'Communication    Service').expect(201)
       expect(res.body.category).toBe('Communication Service')
@@ -235,6 +242,24 @@ describe('Capabilities (e2e)', () => {
         .expect([{ name: 'Transmission' }])
       await api().delete('/api/capabilities/CAP-002').expect(204)
       await api().get('/api/capability-categories').expect([])
+    })
+
+    it('handles deleting the last Capability while another is created in its category', async () => {
+      for (let round = 0; round < 5; round++) {
+        await clearGraph(app)
+        await create('Radio', 'Transmission').expect(201)
+        const [deleted, created] = await Promise.all([
+          api().delete('/api/capabilities/CAP-001'),
+          create('Satellite', 'Transmission'),
+        ])
+        expect(deleted.status).toBe(204)
+        expect(created.status).toBe(201)
+        expect(
+          await count(
+            'MATCH (c:Capability) WHERE NOT (c)-[:BELONGS_TO_CATEGORY]->() RETURN count(c) AS n'
+          )
+        ).toBe(0)
+      }
     })
 
     it('returns 404 for an unknown ID', async () => {

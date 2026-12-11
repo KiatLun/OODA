@@ -60,19 +60,27 @@ export function isUniquenessViolation(error: unknown): boolean {
 }
 
 /**
- * Runs a write, retrying when a concurrent write got there first and a
- * uniqueness constraint rejected this one, e.g. two creates picking the same
- * next ID, or two MERGEs creating the same Capability Category.
+ * True when a write lost a race with another write: a uniqueness constraint
+ * rejected it, or Neo4j reported a transient error such as a deadlock.
  */
-export async function retryOnUniquenessViolation<T>(
-  write: () => Promise<T>,
-  attempts = 5
-): Promise<T> {
+export function isWriteConflict(error: unknown): boolean {
+  return (
+    isUniquenessViolation(error) ||
+    (error instanceof Neo4jError && error.code.startsWith('Neo.TransientError.'))
+  )
+}
+
+/**
+ * Runs a write, retrying when it lost a race with a concurrent write, e.g.
+ * two creates picking the same next ID, two MERGEs creating the same
+ * Capability Category, or a deadlock between a delete and a create.
+ */
+export async function retryOnWriteConflict<T>(write: () => Promise<T>, attempts = 5): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await write()
     } catch (error) {
-      if (attempt >= attempts || !isUniquenessViolation(error)) throw error
+      if (attempt >= attempts || !isWriteConflict(error)) throw error
     }
   }
 }

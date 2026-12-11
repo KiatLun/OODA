@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
 import type { Runnable } from 'neogma'
-import { compareSequentialIds, nextIdCypher, retryOnUniquenessViolation } from '../database/next-id'
+import { compareSequentialIds, nextIdCypher, retryOnWriteConflict } from '../database/next-id'
 import { Capability, CapabilityCategory } from './capability'
 import { categoryKey, displayCategoryName } from './category-name'
 import {
@@ -25,8 +25,16 @@ const RETURN_CAPABILITY = `
 /**
  * Finds the category by its case-insensitive key, or creates it with the
  * given spelling. An existing category keeps the spelling it was created with.
+ * A category loaded outside the API without a key (e.g. by the manual
+ * ingestion script while the app is running) is given one first.
  */
 const MERGE_CATEGORY = `
+  CALL {
+    OPTIONAL MATCH (legacy:${CAPABILITY_CATEGORY_LABEL})
+    WHERE legacy.nameKey IS NULL AND toLower(trim(legacy.name)) = $categoryKey
+    SET legacy.nameKey = $categoryKey
+    RETURN count(legacy) AS adopted
+  }
   MERGE (cat:${CAPABILITY_CATEGORY_LABEL} {nameKey: $categoryKey})
   ON CREATE SET cat.name = $category
 `
@@ -94,7 +102,7 @@ export class CapabilityRepository {
   }
 
   async create(capability: NewCapability): Promise<Capability> {
-    return retryOnUniquenessViolation(async () => {
+    return retryOnWriteConflict(async () => {
       const result = await this.neogma.queryRunner.run(CREATE_CAPABILITY, {
         name: capability.name,
         ...categoryParams(capability.category),
@@ -120,7 +128,7 @@ export class CapabilityRepository {
    * it is after the change, or null if it doesn't exist.
    */
   async update(capabilityId: string, changes: CapabilityChanges): Promise<Capability | null> {
-    return retryOnUniquenessViolation(() =>
+    return retryOnWriteConflict(() =>
       this.neogma.getTransaction(null, async (tx) => {
         if (!(await this.findById(capabilityId, tx))) return null
         if (changes.name !== undefined) {
@@ -147,15 +155,17 @@ export class CapabilityRepository {
    * other Capability belongs to it. Returns false if it didn't exist.
    */
   async delete(capabilityId: string): Promise<boolean> {
-    return this.neogma.getTransaction(null, async (tx) => {
-      const deleted = await this.capabilityModel.delete({
-        where: { capabilityId },
-        detach: true,
-        session: tx,
+    return retryOnWriteConflict(() =>
+      this.neogma.getTransaction(null, async (tx) => {
+        const deleted = await this.capabilityModel.delete({
+          where: { capabilityId },
+          detach: true,
+          session: tx,
+        })
+        if (deleted > 0) await this.neogma.queryRunner.run(DELETE_EMPTY_CATEGORIES, {}, tx)
+        return deleted > 0
       })
-      if (deleted > 0) await this.neogma.queryRunner.run(DELETE_EMPTY_CATEGORIES, {}, tx)
-      return deleted > 0
-    })
+    )
   }
 
   async findAllCategories(): Promise<CapabilityCategory[]> {

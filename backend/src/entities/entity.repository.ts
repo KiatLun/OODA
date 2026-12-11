@@ -3,7 +3,7 @@ import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
 import {
   compareSequentialIds,
   createWithNextIdCypher,
-  retryOnUniquenessViolation,
+  retryOnWriteConflict,
 } from '../database/next-id'
 import { Entity } from './entity'
 import { ENTITY_ID_PREFIX, ENTITY_LABEL, EntityNode } from './entity.node'
@@ -21,7 +21,7 @@ export class EntityRepository {
   ) {}
 
   async create(name: string): Promise<Entity> {
-    return retryOnUniquenessViolation(async () => {
+    return retryOnWriteConflict(async () => {
       const result = await this.neogmaService.neogma.queryRunner.run(CREATE_ENTITY, {
         props: { name },
       })
