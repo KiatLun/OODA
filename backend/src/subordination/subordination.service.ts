@@ -1,12 +1,13 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { Entity } from '../entities/entity'
-import { Subordinate } from './subordinate'
+import { Subordinate, SubordinateScope } from './subordinate'
 import { SubordinationRepository } from './subordination.repository'
 
 @Injectable()
 export class SubordinationService {
   constructor(private readonly repository: SubordinationRepository) {}
 
+  /** Sets or moves the superior and returns the new chain of command, nearest first. */
   async setSuperior(entityId: string, superiorId: string): Promise<Entity[]> {
     const result = await this.repository.setSuperior(entityId, superiorId)
     switch (result.outcome) {
@@ -21,7 +22,7 @@ export class SubordinationService {
             : `Entity ${superiorId} is below ${entityId}, so ${entityId} cannot be placed under it`
         )
     }
-    return this.chainOfCommand(entityId)
+    return result.chainOfCommand
   }
 
   async clearSuperior(entityId: string): Promise<void> {
@@ -34,7 +35,7 @@ export class SubordinationService {
     return chain
   }
 
-  async subordinates(entityId: string, scope: 'direct' | 'all'): Promise<Subordinate[]> {
+  async subordinates(entityId: string, scope: SubordinateScope): Promise<Subordinate[]> {
     const subordinates = await this.repository.subordinates(entityId, scope)
     if (!subordinates) throw entityNotFound(entityId)
     return subordinates

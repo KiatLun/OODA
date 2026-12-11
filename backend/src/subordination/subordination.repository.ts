@@ -2,83 +2,93 @@ import { Injectable } from '@nestjs/common'
 import { NeogmaService } from '@neogma/nest'
 import type { Runnable } from 'neogma'
 import { compareSequentialIds, retryOnWriteConflict } from '../database/next-id'
+import { TAKE_STRUCTURE_LOCK } from '../database/structure-lock'
 import { Entity } from '../entities/entity'
-import { ENTITY_LABEL } from '../entities/entity.node'
-import { Subordinate } from './subordinate'
-
-export const SUBORDINATE_TO = 'SUBORDINATE_TO'
+import { ENTITY_LABEL, SUBORDINATE_TO } from '../entities/entity.node'
+import { Subordinate, SubordinateScope } from './subordinate'
 
 /**
- * Every change to the organisational structure first takes this lock, so
- * changes run one at a time. Without it, two moves at the same moment could
- * each pass the loop check and together create a loop. CSV imports that
- * write SUBORDINATE_TO must take the same lock.
+ * Checks and makes the change in one statement, so a concurrent Entity
+ * delete either happens entirely before it (not found) or conflicts with it
+ * (retried). Replacing the old link keeps at most one superior.
  */
-const TAKE_STRUCTURE_LOCK = `
-  MERGE (lock:_Lock {name: 'organisational-structure'})
-  SET lock.version = coalesce(lock.version, 0) + 1
+const SET_SUPERIOR = `
+  OPTIONAL MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
+  OPTIONAL MATCH (s:${ENTITY_LABEL} {entityId: $superiorId})
+  WITH e, s,
+       CASE
+         WHEN e IS NULL THEN 'entity-not-found'
+         WHEN s IS NULL THEN 'superior-not-found'
+         WHEN e = s OR EXISTS { (s)-[:${SUBORDINATE_TO}*1..]->(e) } THEN 'would-create-loop'
+         ELSE 'set'
+       END AS outcome
+  CALL {
+    WITH e, s, outcome
+    WITH e, s, outcome WHERE outcome = 'set'
+    OPTIONAL MATCH (e)-[old:${SUBORDINATE_TO}]->()
+    DELETE old
+    WITH DISTINCT e, s
+    CREATE (e)-[:${SUBORDINATE_TO}]->(s)
+  }
+  RETURN outcome
 `
 
-const ENTITY_EXISTS = `
+const CLEAR_SUPERIOR = `
   MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
-  RETURN e.entityId AS entityId
-`
-
-/** True when the superior is the Entity itself or already somewhere below it. */
-const WOULD_CREATE_LOOP = `
-  MATCH (e:${ENTITY_LABEL} {entityId: $entityId}), (s:${ENTITY_LABEL} {entityId: $superiorId})
-  RETURN e = s OR EXISTS { (s)-[:${SUBORDINATE_TO}*1..]->(e) } AS loop
-`
-
-const REMOVE_SUPERIOR = `
-  MATCH (e:${ENTITY_LABEL} {entityId: $entityId})-[r:${SUBORDINATE_TO}]->()
-  DELETE r
-`
-
-const ADD_SUPERIOR = `
-  MATCH (e:${ENTITY_LABEL} {entityId: $entityId}), (s:${ENTITY_LABEL} {entityId: $superiorId})
-  CREATE (e)-[:${SUBORDINATE_TO}]->(s)
+  OPTIONAL MATCH (e)-[old:${SUBORDINATE_TO}]->()
+  DELETE old
+  RETURN DISTINCT e.entityId AS entityId
 `
 
 /**
- * The superiors above the Entity, nearest first. If hand-loaded data gives an
- * Entity more than one superior, the longest chain is returned.
+ * The superiors above the Entity, nearest first. With valid data there is one
+ * chain. If hand-loaded data gives an Entity several superiors, the longest
+ * chain is returned (ties broken by the IDs along it); an Entity caught in a
+ * hand-loaded loop has no top and gets an empty chain.
  */
 const CHAIN_OF_COMMAND = `
   MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
   OPTIONAL MATCH path = (e)-[:${SUBORDINATE_TO}*1..]->(top:${ENTITY_LABEL})
   WHERE NOT (top)-[:${SUBORDINATE_TO}]->()
-  WITH e, path ORDER BY length(path) DESC LIMIT 1
+  WITH e, path ORDER BY length(path) DESC, [n IN nodes(path) | n.entityId] ASC LIMIT 1
   RETURN [n IN coalesce(nodes(path)[1..], []) | n {.entityId, .name}] AS chain
 `
 
 const DIRECT_SUBORDINATES = `
   MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
   OPTIONAL MATCH (sub:${ENTITY_LABEL})-[:${SUBORDINATE_TO}]->(e)
-  RETURN e.entityId AS found,
-         collect(sub {.entityId, .name, superiorId: e.entityId}) AS subordinates
+  WITH e, collect(sub {.entityId, .name, superiorId: e.entityId}) AS subordinates
+  RETURN subordinates
 `
 
+/**
+ * Every Entity below, each with the ID of its superior. If hand-loaded data
+ * gives one several superiors, a superior inside this subtree is used, so a
+ * client can always build the tree; the Entity itself is never included even
+ * if hand-loaded data has a loop through it.
+ */
 const ALL_SUBORDINATES = `
   MATCH (e:${ENTITY_LABEL} {entityId: $entityId})
   OPTIONAL MATCH (sub:${ENTITY_LABEL})-[:${SUBORDINATE_TO}*1..]->(e)
+  WHERE sub <> e
   WITH e, collect(DISTINCT sub) AS subs
-  RETURN e.entityId AS found,
-         [sub IN subs | sub {
-           .entityId, .name,
-           superiorId: head([(sub)-[:${SUBORDINATE_TO}]->(boss) | boss.entityId])
-         }] AS subordinates
+  RETURN [sub IN subs | sub {
+    .entityId, .name,
+    superiorId: head([
+      (sub)-[:${SUBORDINATE_TO}]->(superior)
+      WHERE superior = e OR superior IN subs | superior.entityId
+    ])
+  }] AS subordinates
 `
 
 export type SetSuperiorResult =
-  | { outcome: 'set' }
-  | { outcome: 'entity-not-found' }
-  | { outcome: 'superior-not-found' }
-  | { outcome: 'would-create-loop' }
+  | { outcome: 'set'; chainOfCommand: Entity[] }
+  | { outcome: 'entity-not-found' | 'superior-not-found' | 'would-create-loop' }
 
 /**
  * Reads and writes Subordination: the SUBORDINATE_TO relationship from an
- * Entity to the one Entity directly above it.
+ * Entity to the one Entity directly above it. Every write takes the
+ * structure lock first.
  */
 @Injectable()
 export class SubordinationRepository {
@@ -88,18 +98,18 @@ export class SubordinationRepository {
     return this.neogmaService.neogma
   }
 
-  /** Sets or moves the Entity's superior, replacing any existing one. */
+  /**
+   * Sets or moves the Entity's superior, replacing any existing one, and
+   * returns the resulting chain of command read in the same transaction.
+   */
   async setSuperior(entityId: string, superiorId: string): Promise<SetSuperiorResult> {
     return retryOnWriteConflict(() =>
       this.neogma.getTransaction(null, async (tx): Promise<SetSuperiorResult> => {
         await this.run(TAKE_STRUCTURE_LOCK, {}, tx)
-        if (!(await this.exists(entityId, tx))) return { outcome: 'entity-not-found' }
-        if (!(await this.exists(superiorId, tx))) return { outcome: 'superior-not-found' }
-        const loop = await this.run(WOULD_CREATE_LOOP, { entityId, superiorId }, tx)
-        if (loop.records[0].get('loop')) return { outcome: 'would-create-loop' }
-        await this.run(REMOVE_SUPERIOR, { entityId }, tx)
-        await this.run(ADD_SUPERIOR, { entityId, superiorId }, tx)
-        return { outcome: 'set' }
+        const result = await this.run(SET_SUPERIOR, { entityId, superiorId }, tx)
+        const outcome = result.records[0].get('outcome')
+        if (outcome !== 'set') return { outcome }
+        return { outcome, chainOfCommand: await this.chainOfCommand(entityId, tx) }
       })
     )
   }
@@ -109,34 +119,28 @@ export class SubordinationRepository {
     return retryOnWriteConflict(() =>
       this.neogma.getTransaction(null, async (tx) => {
         await this.run(TAKE_STRUCTURE_LOCK, {}, tx)
-        if (!(await this.exists(entityId, tx))) return false
-        await this.run(REMOVE_SUPERIOR, { entityId }, tx)
-        return true
+        return (await this.run(CLEAR_SUPERIOR, { entityId }, tx)).records.length > 0
       })
     )
   }
 
   /** The superiors above the Entity, nearest first, or null if it doesn't exist. */
-  async chainOfCommand(entityId: string): Promise<Entity[] | null> {
-    const result = await this.run(CHAIN_OF_COMMAND, { entityId })
+  async chainOfCommand(entityId: string, tx?: Runnable): Promise<Entity[] | null> {
+    const result = await this.run(CHAIN_OF_COMMAND, { entityId }, tx)
     return result.records.length ? result.records[0].get('chain') : null
   }
 
   /**
-   * The Entities below this one: only those directly below, or every
-   * descendant. Each carries its own superior's ID so a client can build the
-   * tree. Null if the Entity doesn't exist.
+   * The Entities below this one, directly or at any depth, ordered by ID.
+   * Each carries its superior's ID so a client can build the tree. Null if
+   * the Entity doesn't exist.
    */
-  async subordinates(entityId: string, scope: 'direct' | 'all'): Promise<Subordinate[] | null> {
+  async subordinates(entityId: string, scope: SubordinateScope): Promise<Subordinate[] | null> {
     const query = scope === 'all' ? ALL_SUBORDINATES : DIRECT_SUBORDINATES
     const result = await this.run(query, { entityId })
     if (!result.records.length) return null
     const subordinates: Subordinate[] = result.records[0].get('subordinates')
     return subordinates.sort((a, b) => compareSequentialIds(a.entityId, b.entityId))
-  }
-
-  private async exists(entityId: string, tx: Runnable): Promise<boolean> {
-    return (await this.run(ENTITY_EXISTS, { entityId }, tx)).records.length > 0
   }
 
   private run(cypher: string, params: Record<string, unknown> = {}, tx?: Runnable) {

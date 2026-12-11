@@ -182,6 +182,47 @@ describe('Subordination (e2e)', () => {
     })
   })
 
+  describe('hand-loaded data the API would never create', () => {
+    it('never lists an Entity as its own subordinate when a loop was loaded', async () => {
+      await runCypher(
+        app,
+        "MATCH (b:Entity {entityId: 'ENT-002'}), (bn:Entity {entityId: 'ENT-007'}) CREATE (b)-[:SUBORDINATE_TO]->(bn)"
+      )
+      const res = await api().get('/api/entities/ENT-002/subordinates?scope=all').expect(200)
+      expect(ids(res.body)).not.toContain('ENT-002')
+    })
+
+    it('gives each subordinate a superior inside the subtree', async () => {
+      await runCypher(
+        app,
+        "MATCH (bn:Entity {entityId: 'ENT-007'}), (d2:Entity {entityId: 'ENT-003'}) CREATE (bn)-[:SUBORDINATE_TO]->(d2)"
+      )
+      const res = await api().get('/api/entities/ENT-002/subordinates?scope=all').expect(200)
+      const bn = res.body.find((e) => e.entityId === 'ENT-007')
+      expect(bn.superiorId).toBe('ENT-004')
+    })
+  })
+
+  it('handles an Entity deleted while it is being moved', async () => {
+    for (let round = 0; round < 10; round++) {
+      await clearGraph(app)
+      await runCypher(app, SAMPLE)
+      const [moved, deleted] = await Promise.all([
+        setSuperior('ENT-004', 'ENT-003'),
+        api().delete('/api/entities/ENT-004'),
+      ])
+      expect(deleted.status).toBe(204)
+      expect([200, 404]).toContain(moved.status)
+      expect(
+        (
+          await runCypher(app, "MATCH (e:Entity {entityId: 'ENT-004'}) RETURN count(e) AS n")
+        ).records[0]
+          .get('n')
+          .toNumber()
+      ).toBe(0)
+    }
+  })
+
   describe('DELETE /api/entities/:entityId/superior', () => {
     it('makes the Entity top-level, keeping what is below it', async () => {
       await api().delete('/api/entities/ENT-004/superior').expect(204)
