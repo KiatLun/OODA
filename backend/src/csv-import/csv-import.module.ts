@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common'
 import { CsvImportController } from './csv-import.controller'
-import { CsvImportRepository } from './csv-import.repository'
+import { CapabilitiesModule } from '../capabilities/capabilities.module'
+import { EntitiesModule } from '../entities/entities.module'
 import { CsvImportService } from './csv-import.service'
 
 @Module({
+  imports: [EntitiesModule, CapabilitiesModule],
   controllers: [CsvImportController],
-  providers: [CsvImportService, CsvImportRepository],
+  providers: [CsvImportService],
 })
 export class CsvImportModule {}

@@ -1,35 +1,28 @@
+import { Capability } from '../capabilities/capability'
+import {
+  CAPABILITY_NAME_MAX_LENGTH,
+  CATEGORY_NAME_MAX_LENGTH,
+} from '../capabilities/capability.nodes'
 import { displayCategoryName } from '../capabilities/category-name'
+import { Entity } from '../entities/entity'
+import { ENTITY_NAME_MAX_LENGTH } from '../entities/entity.node'
 import { CAPABILITIES_CSV, CsvFile, ENTITIES_CSV } from './csv-files'
 import { ImportError } from './import-error'
 import { CsvRow } from './read-csv'
 
-/** Same limits as the Entity and Capability APIs. */
+/** IDs in files aren't generated, so they get a generous limit of their own. */
 const MAX_ID_LENGTH = 100
-const MAX_NAME_LENGTH = 200
-const MAX_CATEGORY_LENGTH = 100
-
-export interface EntityRow {
-  entityId: string
-  name: string
-}
-
-export interface CapabilityRow {
-  capabilityId: string
-  name: string
-  /** With repeated spaces collapsed, like the Capability API stores it. */
-  category: string
-}
 
 export interface Validated<Row> {
   rows: Row[]
   errors: ImportError[]
 }
 
-export function validateEntityRows(rows: CsvRow<typeof ENTITIES_CSV>[]): Validated<EntityRow> {
+export function validateEntityRows(rows: CsvRow<typeof ENTITIES_CSV>[]): Validated<Entity> {
   const check = new RowChecker(ENTITIES_CSV)
   for (const { line, values } of rows) {
     check.required(line, 'entityId', values.entityId, MAX_ID_LENGTH)
-    check.required(line, 'name', values.name, MAX_NAME_LENGTH)
+    check.required(line, 'name', values.name, ENTITY_NAME_MAX_LENGTH)
     check.unique(line, 'entityId', values.entityId)
   }
   return check.result(rows.map(({ values }) => ({ entityId: values.entityId, name: values.name })))
@@ -37,12 +30,12 @@ export function validateEntityRows(rows: CsvRow<typeof ENTITIES_CSV>[]): Validat
 
 export function validateCapabilityRows(
   rows: CsvRow<typeof CAPABILITIES_CSV>[]
-): Validated<CapabilityRow> {
+): Validated<Capability> {
   const check = new RowChecker(CAPABILITIES_CSV)
   for (const { line, values } of rows) {
     check.required(line, 'capabilityId', values.capabilityId, MAX_ID_LENGTH)
-    check.required(line, 'name', values.name, MAX_NAME_LENGTH)
-    check.required(line, 'category', displayCategoryName(values.category), MAX_CATEGORY_LENGTH)
+    check.required(line, 'name', values.name, CAPABILITY_NAME_MAX_LENGTH)
+    check.required(line, 'category', displayCategoryName(values.category), CATEGORY_NAME_MAX_LENGTH)
     check.unique(line, 'capabilityId', values.capabilityId)
   }
   return check.result(

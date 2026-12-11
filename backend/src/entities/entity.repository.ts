@@ -1,16 +1,29 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
+import type { Runnable } from 'neogma'
 import {
   compareSequentialIds,
   createWithNextIdCypher,
   retryOnWriteConflict,
 } from '../database/next-id'
+import { runUpsertBatches, UpsertCounts } from '../database/upsert-batches'
 import { Entity } from './entity'
 import { ENTITY_ID_PREFIX, ENTITY_LABEL, EntityNode } from './entity.node'
 
 type EntityModel = ModelOf<typeof EntityNode>
 
 const CREATE_ENTITY = createWithNextIdCypher(ENTITY_LABEL, 'entityId', ENTITY_ID_PREFIX)
+
+/** Adds or renames Entities by ID, counting how many were created and renamed. */
+const UPSERT_ENTITIES = `
+  UNWIND $rows AS row
+  OPTIONAL MATCH (existing:${ENTITY_LABEL} {entityId: row.entityId})
+  WITH row, existing IS NULL AS isNew, existing.name AS oldName
+  MERGE (e:${ENTITY_LABEL} {entityId: row.entityId})
+  SET e.name = row.name
+  RETURN sum(CASE WHEN isNew THEN 1 ELSE 0 END) AS created,
+         sum(CASE WHEN NOT isNew AND coalesce(oldName, '') <> row.name THEN 1 ELSE 0 END) AS updated
+`
 
 /** Reads and writes Entities. The only place that knows how they are stored. */
 @Injectable()
@@ -43,6 +56,15 @@ export class EntityRepository {
   async rename(entityId: string, name: string): Promise<Entity | null> {
     const [updated] = await this.entityModel.update({ name }, { where: { entityId }, return: true })
     return updated.length ? toEntity(updated[0]) : null
+  }
+
+  /**
+   * Adds Entities with the given IDs, or renames them if they exist, inside
+   * the caller's transaction. IDs must be unique within `entities`.
+   */
+  async upsertMany(entities: Entity[], tx: Runnable): Promise<UpsertCounts> {
+    const { queryRunner } = this.neogmaService.neogma
+    return runUpsertBatches(queryRunner.run.bind(queryRunner), UPSERT_ENTITIES, entities, tx)
   }
 
   /** Deletes the Entity and all its relationships. Returns false if it didn't exist. */

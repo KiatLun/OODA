@@ -181,6 +181,57 @@ describe('CSV import (e2e)', () => {
       ).toBe(1)
       expect((await categoriesOfCapabilities())['CAP-012']).toBe('Medical')
     })
+    it('adopts a hand-loaded category whose name has extra spaces', async () => {
+      // A parameter, because the query runner collapses spaces in query text.
+      await runCypher(app, 'CREATE (:CapabilityCategory {name: $name})', {
+        name: 'Long  Range Comms',
+      })
+      await upload({
+        capabilities: 'capabilityId,name,category\nCAP-013,HF Radio,long range comms\n',
+      }).expect(200)
+      expect(
+        await count(
+          "MATCH (cat:CapabilityCategory) WHERE cat.name STARTS WITH 'Long' RETURN count(cat) AS n"
+        )
+      ).toBe(1)
+      expect((await categoriesOfCapabilities())['CAP-013']).toBe('Long  Range Comms')
+    })
+
+    it('still imports when hand-loaded categories clash with each other or an existing one', async () => {
+      await runCypher(
+        app,
+        "CREATE (:CapabilityCategory {name: 'Medical'}), (:CapabilityCategory {name: 'MEDICAL'}), (:CapabilityCategory {name: 'transmission'})"
+      )
+      await upload({
+        capabilities:
+          'capabilityId,name,category\nCAP-012,Field Hospital,Medical\nCAP-014,Relay,Transmission\n',
+      }).expect(200)
+      expect((await categoriesOfCapabilities())['CAP-014']).toBe('Transmission')
+      expect(
+        await count("MATCH (cat:CapabilityCategory {nameKey: 'medical'}) RETURN count(cat) AS n")
+      ).toBe(1)
+    })
+
+    it('updates a Capability whose name alone changed', async () => {
+      const res = await upload({
+        capabilities: 'capabilityId,name,category\nCAP-001,HF Radio,Transmission\n',
+      }).expect(200)
+      expect(res.body.capabilities).toEqual({ created: 0, updated: 1, unchanged: 0 })
+      await api()
+        .get('/api/capabilities/CAP-001')
+        .expect(200, { capabilityId: 'CAP-001', name: 'HF Radio', category: 'Transmission' })
+    })
+  })
+
+  it('imports files larger than one batch', async () => {
+    const rows = Array.from({ length: 2500 }, (_, i) => `ENT-${i + 1},Unit ${i + 1}`)
+    const res = await upload({ entities: `entityId,name\n${rows.join('\n')}\n` }).expect(200)
+    expect(res.body.entities).toEqual({ created: 2500, updated: 0, unchanged: 0 })
+    const again = await upload({
+      entities: `entityId,name\n${rows.join('\n').replace('ENT-2500,Unit 2500', 'ENT-2500,Renamed')}\n`,
+    }).expect(200)
+    expect(again.body.entities).toEqual({ created: 0, updated: 1, unchanged: 2499 })
+    expect(await count('MATCH (e:Entity) RETURN count(e) AS n')).toBe(2500)
   })
 
   it('keeps file IDs, and later generated IDs follow them', async () => {
@@ -219,6 +270,12 @@ describe('CSV import (e2e)', () => {
     it('need at least one file', async () => {
       const res = await api().post('/api/imports/csv').expect(400)
       expect(res.body.message).toMatch(/at least one file/)
+    })
+
+    it('refuse files over 10 MB', async () => {
+      const big = 'entityId,name\n' + 'ENT-001,' + 'x'.repeat(10 * 1024 * 1024) + '\n'
+      await upload({ entities: big }).expect(413)
+      expect(await nodeCount()).toBe(0)
     })
 
     it('refuse unknown upload fields', async () => {
