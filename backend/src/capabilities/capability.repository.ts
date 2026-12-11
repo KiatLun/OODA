@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common'
 import { getModelToken, ModelOf, NeogmaService } from '@neogma/nest'
 import type { Runnable } from 'neogma'
 import { compareSequentialIds, nextIdCypher, retryOnWriteConflict } from '../database/next-id'
-import { missingIdsCypher } from '../database/missing-ids'
+import { findMissingIds, missingIdsCypher } from '../database/missing-ids'
 import { runUpsertBatches, UpsertCounts } from '../database/upsert-batches'
 import { Capability, CapabilityCategory } from './capability'
 import { categoryKey, displayCategoryName } from './category-name'
@@ -257,14 +257,15 @@ export class CapabilityRepository {
     if (adopted.length) await queryRunner.run(SET_CATEGORY_KEYS, { adopted }, tx)
   }
 
-  /** Which of the IDs have no Capability, read inside the caller's transaction. */
-  async findMissingIds(capabilityIds: string[], tx: Runnable): Promise<string[]> {
-    const result = await this.neogma.queryRunner.run(
+  /** Which of the IDs have no Capability, read inside the transaction if one is given. */
+  async findMissingIds(capabilityIds: string[], tx?: Runnable): Promise<string[]> {
+    const { queryRunner } = this.neogma
+    return findMissingIds(
+      queryRunner.run.bind(queryRunner),
       FIND_MISSING_CAPABILITIES,
-      { ids: capabilityIds },
+      capabilityIds,
       tx
     )
-    return result.records[0].get('missing')
   }
 
   async findAllCategories(): Promise<CapabilityCategory[]> {

@@ -33,7 +33,8 @@ export type CsvUploads = Partial<Record<string, Buffer>>
 export type ImportSummary = Partial<Record<string, UpsertCounts>>
 
 /** Node kinds a row can refer to by ID. */
-type IdKind = 'Entity' | 'Capability'
+const ID_KINDS = ['Entity', 'Capability'] as const
+type IdKind = (typeof ID_KINDS)[number]
 
 /** A column that must name a node in the graph or one added by the same upload. */
 interface Reference<Row> {
@@ -56,7 +57,9 @@ interface ImportStep<F extends CsvFile = CsvFile, Row = unknown> {
 /** A file that passed its checks, ready to write. */
 interface CheckedFile {
   step: ImportStep
+  /** Empty if the file had errors. */
   rows: unknown[]
+  hasErrors: boolean
 }
 
 /** The body of a rejected upload. */
@@ -83,7 +86,7 @@ export class CsvImportRejected extends BadRequestException {
 export class CsvImportService {
   /** In the order they are written. */
   private readonly steps: ImportStep[]
-  private readonly findMissing: Record<IdKind, (ids: string[], tx: Runnable) => Promise<string[]>>
+  private readonly findMissing: Record<IdKind, (ids: string[], tx?: Runnable) => Promise<string[]>>
 
   constructor(
     entities: EntityRepository,
@@ -147,14 +150,20 @@ export class CsvImportService {
     const checked: CheckedFile[] = uploaded.map((step) => {
       const read = readCsv(step.file, uploads[step.file.field] as Buffer)
       const valid = step.validate(read.rows)
-      errors.push(...read.errors, ...valid.errors)
-      return { step, rows: valid.rows }
+      const fileErrors = [...read.errors, ...valid.errors]
+      errors.push(...fileErrors)
+      return { step, rows: valid.rows, hasErrors: fileErrors.length > 0 }
     })
-    if (errors.length) throw new CsvImportRejected(errors)
+    if (errors.length) {
+      // Also report unknown IDs in the rows that were fine, so one upload shows every problem.
+      errors.push(...(await this.unknownReferences(checked)))
+      throw new CsvImportRejected(errors)
+    }
 
     return retryOnWriteConflict(() =>
       this.neogmaService.neogma.getTransaction(null, async (tx) => {
-        await this.rejectUnknownReferences(checked, tx)
+        const unknown = await this.unknownReferences(checked, tx)
+        if (unknown.length) throw new CsvImportRejected(unknown)
         const summary: ImportSummary = {}
         for (const { step, rows } of checked) {
           summary[step.file.field] = await step.write(rows, tx)
@@ -165,52 +174,43 @@ export class CsvImportService {
   }
 
   /**
-   * Rejects the upload, listing every row in every file that names an ID
-   * neither the graph nor an earlier file in the upload has.
+   * Every row in every file that names an ID neither the graph nor an
+   * earlier file in the upload has, by file and line.
    */
-  private async rejectUnknownReferences(checked: CheckedFile[], tx: Runnable): Promise<void> {
-    const uploaded: Record<IdKind, Set<string>> = { Entity: new Set(), Capability: new Set() }
-    for (const { step, rows } of checked) {
-      if (step.provides)
-        rows.forEach((row) => uploaded[step.provides!.kind].add(step.provides!.idOf(row)))
+  private async unknownReferences(checked: CheckedFile[], tx?: Runnable): Promise<ImportError[]> {
+    const missing = new Map<IdKind, Set<string>>()
+    for (const kind of ID_KINDS) {
+      // A file that would add these IDs was rejected, so we can't tell which are unknown.
+      if (checked.some(({ step, hasErrors }) => hasErrors && step.provides?.kind === kind)) continue
+      const uploaded = new Set(
+        checked.flatMap(({ step, rows }) =>
+          step.provides?.kind === kind ? rows.map(step.provides.idOf) : []
+        )
+      )
+      const wanted = new Set(
+        checked.flatMap(({ step, rows }) =>
+          (step.references ?? [])
+            .filter((reference) => reference.kind === kind)
+            .flatMap((reference) => rows.map(reference.idOf))
+        )
+      )
+      const notUploaded = [...wanted].filter((id) => !uploaded.has(id))
+      missing.set(kind, new Set(await this.findMissing[kind](notUploaded, tx)))
     }
 
-    const wanted: Record<IdKind, Set<string>> = { Entity: new Set(), Capability: new Set() }
-    for (const { step, rows } of checked) {
-      for (const { kind, idOf } of step.references ?? []) {
-        rows
-          .map(idOf)
-          .filter((id) => !uploaded[kind].has(id))
-          .forEach((id) => wanted[kind].add(id))
-      }
-    }
-    const missing: Record<IdKind, Set<string>> = {
-      Entity: new Set(
-        wanted.Entity.size ? await this.findMissing.Entity([...wanted.Entity], tx) : []
-      ),
-      Capability: new Set(
-        wanted.Capability.size ? await this.findMissing.Capability([...wanted.Capability], tx) : []
-      ),
-    }
-
-    const errors: ImportError[] = []
-    for (const { step, rows } of checked) {
-      const fileErrors: ImportError[] = []
-      for (const { column, kind, idOf } of step.references ?? []) {
-        for (const row of rows as Lined<object>[]) {
-          const id = idOf(row)
-          if (missing[kind].has(id)) {
-            fileErrors.push({
+    return checked.flatMap(({ step, rows }) =>
+      (step.references ?? [])
+        .flatMap(({ column, kind, idOf }) =>
+          (rows as Lined<object>[])
+            .filter((row) => missing.get(kind)?.has(idOf(row)))
+            .map((row) => ({
               file: step.file.fileName,
               line: row.line,
-              message: `${column} ${id}: no ${kind} has this ID`,
-            })
-          }
-        }
-      }
-      errors.push(...fileErrors.sort((a, b) => (a.line ?? 0) - (b.line ?? 0)))
-    }
-    if (errors.length) throw new CsvImportRejected(errors)
+              message: `${column} ${idOf(row)}: no ${kind} has this ID`,
+            }))
+        )
+        .sort((a, b) => a.line - b.line)
+    )
   }
 }
 

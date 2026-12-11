@@ -74,7 +74,7 @@ const ENTITY_CATEGORIES = `
   RETURN names
 `
 
-/** Links each Entity to its Capability; both must exist (checked beforehand). */
+/** Links each Entity to its Capability. Both must exist; `matched` shows if one vanished. */
 const ADD_CAPABILITIES = `
   UNWIND $rows AS row
   MATCH (e:${ENTITY_LABEL} {entityId: row.entityId})
@@ -82,7 +82,7 @@ const ADD_CAPABILITIES = `
   OPTIONAL MATCH (e)-[existing:${HAS_CAPABILITY}]->(c)
   WITH e, c, existing IS NULL AS isNew
   MERGE (e)-[:${HAS_CAPABILITY}]->(c)
-  RETURN sum(CASE WHEN isNew THEN 1 ELSE 0 END) AS created, 0 AS updated
+  RETURN count(*) AS matched, sum(CASE WHEN isNew THEN 1 ELSE 0 END) AS created, 0 AS updated
 `
 
 /** One Entity having one Capability. */

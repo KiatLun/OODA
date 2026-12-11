@@ -196,6 +196,58 @@ describe('CSV import of relationships and Entity capabilities (e2e)', () => {
       expect(await count('MATCH ()-[r:HAS_CAPABILITY]->() RETURN count(r) AS n')).toBe(15)
     })
 
+    it('counts a move apart from rows already in place', async () => {
+      const rows = sample('relationships')
+        .toString()
+        .replace('ENT-009,SUBORDINATE_TO,ENT-002', 'ENT-009,SUBORDINATE_TO,ENT-003')
+      const res = await upload({
+        relationships: rows,
+        entityCapabilities: sample('entityCapabilities'),
+      }).expect(200)
+      expect(res.body.relationships).toEqual({ created: 0, updated: 1, unchanged: 8 })
+      expect(res.body.entityCapabilities).toEqual({ created: 0, updated: 0, unchanged: 15 })
+    })
+
+    it('leaves one superior when hand-loaded data gave an Entity several', async () => {
+      await runCypher(
+        app,
+        "MATCH (e:Entity {entityId: 'ENT-007'}), (s:Entity {entityId: 'ENT-005'}) CREATE (e)-[:SUBORDINATE_TO]->(s)"
+      )
+      const res = await upload({
+        relationships: RELATIONSHIPS_HEADER + 'ENT-007,SUBORDINATE_TO,ENT-004\n',
+      }).expect(200)
+      expect(res.body.relationships).toEqual({ created: 0, updated: 1, unchanged: 0 })
+      expect(await superiorOf('ENT-007')).toEqual(['ENT-004'])
+    })
+
+    it('accepts an upload that leaves a hand-loaded loop alone', async () => {
+      await runCypher(
+        app,
+        "MATCH (e:Entity {entityId: 'ENT-001'}), (s:Entity {entityId: 'ENT-009'}) CREATE (e)-[:SUBORDINATE_TO]->(s)"
+      )
+      const res = await upload({ relationships: sample('relationships') }).expect(200)
+      expect(res.body.relationships).toEqual({ created: 0, updated: 0, unchanged: 9 })
+    })
+
+    it('reports bad rows and unknown IDs in other files together', async () => {
+      const res = await upload({
+        relationships: RELATIONSHIPS_HEADER + 'ENT-002,COMMANDS,ENT-001\n',
+        entityCapabilities: 'entityId,capabilityId\nENT-404,CAP-001\n',
+      }).expect(400)
+      expect(res.body.errors).toEqual([
+        {
+          file: 'relationships.csv',
+          line: 2,
+          message: 'relationshipType COMMANDS is not one of: SUBORDINATE_TO',
+        },
+        {
+          file: 'entity_capabilities.csv',
+          line: 2,
+          message: 'entityId ENT-404: no Entity has this ID',
+        },
+      ])
+    })
+
     it('never ends in a loop when an import and an API move race', async () => {
       for (let round = 0; round < 10; round++) {
         await upload({
@@ -246,6 +298,27 @@ describe('CSV import of relationships and Entity capabilities (e2e)', () => {
       },
     ])
     expect(await count('MATCH (e:Entity) RETURN count(e) AS n')).toBe(0)
+  })
+
+  it('imports a chain longer than one batch, checking it for loops', async () => {
+    const ids = Array.from({ length: 1500 }, (_, i) => `ENT-${i + 1}`)
+    const entities = `entityId,name\n${ids.map((id) => `${id},Unit ${id}`).join('\n')}\n`
+    const links = ids.slice(1).map((id, i) => `${id},SUBORDINATE_TO,${ids[i]}`)
+    const res = await upload({
+      entities,
+      relationships: `${RELATIONSHIPS_HEADER}${links.join('\n')}\n`,
+    }).expect(200)
+    expect(res.body.relationships).toEqual({ created: 1499, updated: 0, unchanged: 0 })
+    const closing = await upload({
+      relationships: `${RELATIONSHIPS_HEADER}ENT-1,SUBORDINATE_TO,ENT-1500\n`,
+    }).expect(400)
+    expect(closing.body.errors[0].message).toMatch(/creates a loop/)
+  })
+
+  it('accepts a relationships file with only a header, changing nothing', async () => {
+    const res = await upload({ relationships: RELATIONSHIPS_HEADER }).expect(200)
+    expect(res.body).toEqual({ relationships: { created: 0, updated: 0, unchanged: 0 } })
+    expect(await count('MATCH (n) RETURN count(n) AS n')).toBe(0)
   })
 
   it('lists all four files in Swagger', async () => {

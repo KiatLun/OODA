@@ -131,11 +131,13 @@ class RowChecker {
 
   /** Returns whether the value passed. */
   required(line: number, column: string, value: string, maxLength: number): boolean {
-    if (!value) this.error(line, `${column} is empty`)
-    else if (value.length > maxLength) {
-      this.error(line, `${column} is longer than ${maxLength} characters`)
-    } else return true
-    return false
+    const problem = !value
+      ? `${column} is empty`
+      : value.length > maxLength
+        ? `${column} is longer than ${maxLength} characters`
+        : null
+    if (problem) this.error(line, problem)
+    return !problem
   }
 
   /** IDs must not repeat within the file, since two rows would fight over one node. */
